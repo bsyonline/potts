@@ -47,7 +47,7 @@ export async function listIssueComments(
 
 export function findLatestReviewSummary(comments: string[]): string | null {
   for (const body of [...comments].reverse()) {
-    if (!body.includes("Status update: in_review")) {
+    if (!/Status update: review_\d+/.test(body)) {
       continue;
     }
 

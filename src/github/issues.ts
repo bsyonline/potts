@@ -3,14 +3,21 @@ import type { AppConfig } from "../config.js";
 import type { IssueRef, PipelineStage } from "../types.js";
 import { pipelineLabel, readPipelineStage, readPriorityRank } from "./labels.js";
 
-const pipelineLabelColors: Record<PipelineStage, string> = {
-  todo: "d4c5f9",
-  in_dev: "0e8a16",
-  in_review: "fbca04",
-  fixing_review: "ff9500",
-  verifying: "1d76db",
-  blocked: "b60205",
-  done: "5319e7"
+const pipelineLabelColors: Record<string, string> = {
+  todo:          "d4c5f9",
+  in_dev:        "0e8a16",
+  review_1:      "fbca04",
+  fixing_1:      "ff9500",
+  self_fixing_1: "e6ac00",
+  review_2:      "e4e669",
+  fixing_2:      "ffa500",
+  self_fixing_2: "cc8800",
+  review_3:      "d93f0b",
+  fixing_3:      "e11d48",
+  self_fixing_3: "b91c1c",
+  verifying:     "1d76db",
+  blocked:       "b60205",
+  done:          "5319e7"
 };
 
 export async function listOpenIssues(client: Octokit, config: AppConfig): Promise<IssueRef[]> {
