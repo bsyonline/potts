@@ -207,4 +207,17 @@ export class TaskStore {
 
     return mapTask(row);
   }
+
+  completedFixLoops(issueNumber: number, stage: PipelineStage): number {
+    const row = this.db
+      .prepare(
+        `
+          SELECT COUNT(*) as count
+          FROM tasks
+          WHERE issue_number = ? AND stage = ? AND status = 'succeeded'
+        `
+      )
+      .get(issueNumber, stage) as { count: number };
+    return row.count;
+  }
 }
