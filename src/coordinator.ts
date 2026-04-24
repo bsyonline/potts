@@ -11,12 +11,22 @@ import {
 } from "./github/comments.js";
 import { findActiveIssue, listOpenIssues, pickNextTodoIssue, setPipelineStage } from "./github/issues.js";
 import { ensurePullRequest, findOpenPullRequest, mergePullRequest } from "./github/pulls.js";
-import { transition, roleForStage } from "./pipeline/state-machine.js";
+import { fixingLevel, reviewLevel, roleForStage, selfFixingLevel, transition } from "./pipeline/state-machine.js";
 import { runAgent } from "./runner/agent-runner.js";
 import { buildPrompt } from "./runner/prompts.js";
 import { parseSignal } from "./signals/parser.js";
 import type { PipelineStage } from "./types.js";
 import { TaskStore } from "./storage/task-store.js";
+
+function isFixingStage(stage: PipelineStage): boolean {
+  return fixingLevel(stage) !== null || selfFixingLevel(stage) !== null;
+}
+
+function pairedFixingStage(stage: PipelineStage): PipelineStage | null {
+  const rl = reviewLevel(stage);
+  if (rl !== null) return `fixing_${rl}` as PipelineStage;
+  return null;
+}
 
 export class Coordinator {
   private readonly taskStore: TaskStore;
@@ -48,7 +58,6 @@ export class Coordinator {
         labels: nextIssue.labels
       });
 
-      // Always refresh local base before starting the next issue branch.
       checkoutBaseBranch(this.config);
       const branch = issueBranchName(nextIssue);
       ensureBranch(this.config, branch);
@@ -69,40 +78,28 @@ export class Coordinator {
       return;
     }
 
-    const stage = activeIssue.labels.find((label) => label.startsWith("pipeline:"))?.slice("pipeline:".length) as
-      | PipelineStage
-      | undefined;
-    if (!stage) {
-      return;
-    }
+    const stage = activeIssue.labels
+      .find((label) => label.startsWith("pipeline:"))
+      ?.slice("pipeline:".length) as PipelineStage | undefined;
+    if (!stage) return;
 
     const role = roleForStage(stage);
     if (!role) {
-      console.log("tick: active issue has no runnable role", {
-        issueNumber: activeIssue.number,
-        stage
-      });
+      console.log("tick: active issue has no runnable role", { issueNumber: activeIssue.number, stage });
       return;
     }
 
-    console.log("tick: running agent", {
-      issueNumber: activeIssue.number,
-      stage,
-      role
-    });
+    console.log("tick: running agent", { issueNumber: activeIssue.number, stage, role });
 
     const branch = issueBranchName(activeIssue);
     ensureBranch(this.config, branch);
 
+    // Build extra context: PR link + review summary for fix and self_fix stages
     let extraContext: string | undefined;
     const pr = await findOpenPullRequest(client, this.config, branch);
-    if (pr) {
-      extraContext = `Working branch: ${branch}\nPull request: ${pr.url}`;
-    } else {
-      extraContext = `Working branch: ${branch}`;
-    }
+    extraContext = pr ? `Working branch: ${branch}\nPull request: ${pr.url}` : `Working branch: ${branch}`;
 
-    if (role === "fix") {
+    if (role === "fix" || selfFixingLevel(stage) !== null) {
       const comments = await listIssueComments(client, this.config, activeIssue);
       const latestReviewSummary = findLatestReviewSummary(comments);
       if (latestReviewSummary) {
@@ -112,13 +109,19 @@ export class Coordinator {
       }
     }
 
+    // For review stages, pre-compute how many fix loops have already completed
+    const fixStage = pairedFixingStage(stage);
+    const fixingLoopCount = fixStage
+      ? this.taskStore.completedFixLoops(activeIssue.number, fixStage)
+      : 0;
+
     const attempt = this.taskStore.nextAttempt(activeIssue.number, stage, role);
     const task = this.taskStore.createRunningTask(activeIssue.number, stage, role, attempt);
     const prompt = buildPrompt(role, stage, activeIssue, extraContext);
 
     let signal;
     try {
-      const output = await runAgent(this.config, role, prompt);
+      const output = await runAgent(this.config, stage, prompt);
       signal = parseSignal(output);
 
       if (signal.type === "BLOCKED") {
@@ -126,7 +129,7 @@ export class Coordinator {
       } else if (signal.type === "FAILED") {
         this.taskStore.markFailed(task.id, signal.summary);
       } else {
-        if (stage === "in_dev" || stage === "fixing_review") {
+        if (stage === "in_dev" || isFixingStage(stage)) {
           const commitMessage =
             stage === "in_dev"
               ? `feat(issue-${activeIssue.number}): ${activeIssue.title}`
@@ -134,23 +137,43 @@ export class Coordinator {
 
           commitAllChanges(this.config, commitMessage);
           pushBranch(this.config, branch);
-
           await ensurePullRequest(client, this.config, activeIssue, branch);
         }
 
-        if (stage === "in_review" && signal.outcome === "approved") {
+        const next = transition(
+          stage,
+          signal,
+          this.config.reviewLayers,
+          fixingLoopCount,
+          this.config.maxReviewFixLoops
+        );
+
+        if (next.nextStage === "done" && signal.outcome === "approved") {
           const prRef = await ensurePullRequest(client, this.config, activeIssue, branch);
           await mergePullRequest(client, this.config, prRef.number);
           checkoutBaseBranch(this.config);
         }
 
         this.taskStore.markSucceeded(task.id, signal);
+
+        console.log("tick: received signal", {
+          issueNumber: activeIssue.number,
+          stage,
+          role,
+          signalType: signal.type,
+          outcome: signal.outcome ?? null,
+          nextStage: next.nextStage
+        });
+
+        await addIssueComment(client, this.config, activeIssue, buildStageSummary(role, stage, signal));
+        await setPipelineStage(client, this.config, activeIssue, next.nextStage);
+        console.log("tick: updated issue stage", { issueNumber: activeIssue.number, nextStage: next.nextStage });
+        return;
       }
     } catch (error) {
       const errorSummary = error instanceof Error ? error.message : String(error);
       this.taskStore.markFailed(task.id, errorSummary);
 
-      // Merge conflicts are not transient verifier flakiness; route back to fixing stage.
       if (stage === "verifying" && /not mergeable/i.test(errorSummary)) {
         signal = {
           type: "VERIFY_COMPLETE" as const,
@@ -189,7 +212,13 @@ export class Coordinator {
       }
     }
 
-    const next = transition(stage, signal);
+    const next = transition(
+      stage,
+      signal,
+      this.config.reviewLayers,
+      fixingLoopCount,
+      this.config.maxReviewFixLoops
+    );
 
     console.log("tick: received signal", {
       issueNumber: activeIssue.number,
@@ -204,9 +233,6 @@ export class Coordinator {
       await addIssueComment(client, this.config, activeIssue, buildStageSummary(role, stage, signal));
     }
     await setPipelineStage(client, this.config, activeIssue, next.nextStage);
-    console.log("tick: updated issue stage", {
-      issueNumber: activeIssue.number,
-      nextStage: next.nextStage
-    });
+    console.log("tick: updated issue stage", { issueNumber: activeIssue.number, nextStage: next.nextStage });
   }
 }
