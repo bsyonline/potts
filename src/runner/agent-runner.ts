@@ -1,22 +1,27 @@
 import { spawn } from "node:child_process";
 import type { AppConfig } from "../config.js";
-import type { AgentRole } from "../types.js";
+import type { PipelineStage } from "../types.js";
+import { fixingLevel, reviewLevel, selfFixingLevel } from "../pipeline/state-machine.js";
 
-function commandForRole(config: AppConfig, role: AgentRole): string {
-  switch (role) {
-    case "dev":
-      return config.devCommand;
-    case "review":
-      return config.reviewCommand;
-    case "fix":
-      return config.fixCommand;
-    case "verify":
-      return config.verifyCommand;
+function commandForStage(config: AppConfig, stage: PipelineStage): string {
+  const rl = reviewLevel(stage);
+  if (rl !== null) return config.reviewCommands[rl - 1];
+
+  const fl = fixingLevel(stage);
+  if (fl !== null) return config.fixCommands[fl - 1];
+
+  const sfl = selfFixingLevel(stage);
+  if (sfl !== null) return config.reviewCommands[sfl - 1]; // reviewer handles self-fix
+
+  switch (stage) {
+    case "in_dev":    return config.devCommand;
+    case "verifying": return config.verifyCommand;
+    default:          throw new Error(`no agent command for stage: ${stage}`);
   }
 }
 
-export async function runAgent(config: AppConfig, role: AgentRole, prompt: string): Promise<string> {
-  const command = commandForRole(config, role);
+export async function runAgent(config: AppConfig, stage: PipelineStage, prompt: string): Promise<string> {
+  const command = commandForStage(config, stage);
   const shell = process.env.SHELL || "/bin/zsh";
 
   return await new Promise((resolve, reject) => {
@@ -24,99 +29,54 @@ export async function runAgent(config: AppConfig, role: AgentRole, prompt: strin
       cwd: config.workspacePath,
       shell,
       stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        AGENT_PROMPT: prompt
-      }
+      env: { ...process.env, AGENT_PROMPT: prompt }
     });
 
     let stdout = "";
     let stderr = "";
     let hardTimedOut = false;
     let idleTimedOut = false;
+
     const hardTimeout =
       config.agentTimeoutMs > 0
-        ? setTimeout(() => {
-            hardTimedOut = true;
-            child.kill("SIGTERM");
-          }, config.agentTimeoutMs)
+        ? setTimeout(() => { hardTimedOut = true; child.kill("SIGTERM"); }, config.agentTimeoutMs)
         : null;
 
     let idleTimeout: NodeJS.Timeout | null = null;
     const resetIdleTimeout = () => {
-      if (config.agentIdleTimeoutMs <= 0) {
-        return;
-      }
-
-      if (idleTimeout) {
-        clearTimeout(idleTimeout);
-      }
-
-      idleTimeout = setTimeout(() => {
-        idleTimedOut = true;
-        child.kill("SIGTERM");
-      }, config.agentIdleTimeoutMs);
+      if (config.agentIdleTimeoutMs <= 0) return;
+      if (idleTimeout) clearTimeout(idleTimeout);
+      idleTimeout = setTimeout(() => { idleTimedOut = true; child.kill("SIGTERM"); }, config.agentIdleTimeoutMs);
     };
     resetIdleTimeout();
 
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
-      resetIdleTimeout();
-    });
-
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-      resetIdleTimeout();
-    });
+    child.stdout.on("data", (chunk) => { stdout += chunk.toString(); resetIdleTimeout(); });
+    child.stderr.on("data", (chunk) => { stderr += chunk.toString(); resetIdleTimeout(); });
 
     child.on("error", (error) => {
-      if (hardTimeout) {
-        clearTimeout(hardTimeout);
-      }
-      if (idleTimeout) {
-        clearTimeout(idleTimeout);
-      }
+      if (hardTimeout) clearTimeout(hardTimeout);
+      if (idleTimeout) clearTimeout(idleTimeout);
       reject(new Error(`agent process could not start with shell ${shell}: ${error.message}`));
     });
 
     child.on("exit", (code) => {
-      if (hardTimeout) {
-        clearTimeout(hardTimeout);
-      }
-      if (idleTimeout) {
-        clearTimeout(idleTimeout);
-      }
+      if (hardTimeout) clearTimeout(hardTimeout);
+      if (idleTimeout) clearTimeout(idleTimeout);
 
       if (hardTimedOut) {
         const excerpt = [stderr, stdout].find(Boolean)?.slice(-1500) ?? "";
-        reject(
-          new Error(
-            `agent process timed out after ${config.agentTimeoutMs}ms` +
-              (excerpt ? `; recent output:\n${excerpt}` : "")
-          )
-        );
+        reject(new Error(`agent process timed out after ${config.agentTimeoutMs}ms${excerpt ? `; recent output:\n${excerpt}` : ""}`));
         return;
       }
-
       if (idleTimedOut) {
         const excerpt = [stderr, stdout].find(Boolean)?.slice(-1500) ?? "";
-        reject(
-          new Error(
-            `agent process idle timed out after ${config.agentIdleTimeoutMs}ms` +
-              (excerpt ? `; recent output:\n${excerpt}` : "")
-          )
-        );
+        reject(new Error(`agent process idle timed out after ${config.agentIdleTimeoutMs}ms${excerpt ? `; recent output:\n${excerpt}` : ""}`));
         return;
       }
-
-      if (code === 0) {
-        resolve(stdout);
-        return;
-      }
+      if (code === 0) { resolve(stdout); return; }
 
       const output = stderr || stdout;
-      const excerpt = output.slice(-1500);
-      reject(new Error(`agent process failed: ${excerpt}`));
+      reject(new Error(`agent process failed: ${output.slice(-1500)}`));
     });
   });
 }
