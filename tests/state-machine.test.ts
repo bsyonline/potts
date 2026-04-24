@@ -118,3 +118,25 @@ describe("transition — BLOCKED and FAILED", () => {
     expect(transition("self_fixing_1", { type: "BLOCKED", summary: "blocked" }, 1, 0, 3).nextStage).toBe("blocked");
   });
 });
+
+describe("transition — verifying stage", () => {
+  it("verifying pass → done", () => {
+    expect(
+      transition("verifying", { type: "VERIFY_COMPLETE", outcome: "pass", summary: "ok" }, 1, 0, 3).nextStage
+    ).toBe("done");
+  });
+
+  it("verifying fail → fixing_1", () => {
+    expect(
+      transition("verifying", { type: "VERIFY_COMPLETE", outcome: "fail", summary: "tests failed" }, 1, 0, 3).nextStage
+    ).toBe("fixing_1");
+  });
+});
+
+describe("transition — terminal stages throw", () => {
+  it("throws for todo, blocked, done", () => {
+    for (const s of ["todo", "blocked", "done"] as import("../src/types.js").PipelineStage[]) {
+      expect(() => transition(s, { type: "DEV_COMPLETE", summary: "x" }, 1)).toThrow("unsupported transition");
+    }
+  });
+});

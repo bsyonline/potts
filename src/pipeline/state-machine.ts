@@ -48,6 +48,9 @@ export function transition(
         ? { nextStage: `self_fixing_${rl}` as PipelineStage, nextRole: "review", summaryStatus: "progress" }
         : { nextStage: `fixing_${rl}` as PipelineStage, nextRole: "fix", summaryStatus: "progress" };
     }
+    if (signal.outcome !== "approved") {
+      throw new Error(`review_${rl} received unexpected outcome: ${signal.outcome ?? "(none)"}`);
+    }
     return rl < reviewLayers
       ? { nextStage: `review_${rl + 1}` as PipelineStage, nextRole: "review", summaryStatus: "progress" }
       : { nextStage: "done", nextRole: null, summaryStatus: "completed" };
