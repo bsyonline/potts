@@ -1,4 +1,5 @@
 import type { AgentRole, IssueRef, PipelineStage } from "../types.js";
+import { selfFixingLevel } from "../pipeline/state-machine.js";
 
 export function buildPrompt(
   role: AgentRole,
@@ -17,8 +18,7 @@ export function buildPrompt(
     "If you cannot safely continue because context is missing or the repo is not ready, emit a BLOCKED signal instead of asking a question.",
     "Your final response must contain exactly one structured signal block and no extra prose after it.",
     extraContext ?? null
-  ]
-    .filter(Boolean);
+  ].filter(Boolean);
 
   if (role === "dev") {
     return [
@@ -30,6 +30,18 @@ export function buildPrompt(
       "When continuing, follow the spirit of superpowers:brainstorming, superpowers:writing-plans, superpowers:systematic-debugging, and superpowers:verification-before-completion without spending extra turns reading skill files unless strictly needed.",
       'If blocked, use: ```signal\n{"type":"BLOCKED","summary":"..."}\n```',
       'Otherwise use: ```signal\n{"type":"DEV_COMPLETE","summary":"..."}\n```'
+    ].join("\n");
+  }
+
+  if (selfFixingLevel(stage) !== null) {
+    return [
+      ...common,
+      "The fix agent was unable to resolve the issues you identified during code review after multiple attempts.",
+      "You are now directly applying your own review feedback to the code.",
+      "Make the minimum changes needed to address the issues you identified. Do not re-review — just fix.",
+      "After making the fix, commit the changes.",
+      'If blocked, use: ```signal\n{"type":"BLOCKED","summary":"..."}\n```',
+      'Otherwise use: ```signal\n{"type":"FIX_REVIEW_COMPLETE","summary":"..."}\n```'
     ].join("\n");
   }
 

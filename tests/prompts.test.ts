@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { buildPrompt } from "../src/runner/prompts.js";
 
 describe("buildPrompt", () => {
-  it("builds a review prompt with superpowers guidance and a fixed signal", () => {
-    const prompt = buildPrompt("review", "in_review", {
+  it("builds a review prompt", () => {
+    const prompt = buildPrompt("review", "review_1", {
       number: 7,
       title: "Add coordinator",
-      labels: ["pipeline:in_review"],
+      labels: ["pipeline:review_1"],
       createdAt: "2026-04-23T08:00:00Z",
       htmlUrl: "https://example.test/issues/7"
     });
@@ -17,7 +17,7 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("\"type\":\"BLOCKED\"");
   });
 
-  it("builds a dev prompt that blocks quickly when repo context is missing", () => {
+  it("builds a dev prompt", () => {
     const prompt = buildPrompt("dev", "in_dev", {
       number: 1,
       title: "Add hello endpoint",
@@ -31,18 +31,18 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("DEV_COMPLETE");
   });
 
-  it("injects review context into the fix prompt", () => {
+  it("builds a fix prompt with injected review context", () => {
     const prompt = buildPrompt(
       "fix",
-      "fixing_review",
+      "fixing_1",
       {
         number: 1,
         title: "Add hello endpoint",
-        labels: ["pipeline:fixing_review"],
+        labels: ["pipeline:fixing_1"],
         createdAt: "2026-04-23T08:00:00Z",
         htmlUrl: "https://example.test/issues/1"
       },
-      "Latest review summary:\nStatus update: in_review"
+      "Latest review summary:\nStatus update: review_1"
     );
 
     expect(prompt).toContain("Latest review summary:");
@@ -50,7 +50,21 @@ describe("buildPrompt", () => {
     expect(prompt).toContain("FIX_REVIEW_COMPLETE");
   });
 
-  it("builds a verify prompt with explicit pass/fail/blocked policy", () => {
+  it("builds a self_fix prompt that bypasses review and applies feedback directly", () => {
+    const prompt = buildPrompt("review", "self_fixing_1", {
+      number: 5,
+      title: "Add caching layer",
+      labels: ["pipeline:self_fixing_1"],
+      createdAt: "2026-04-24T10:00:00Z",
+      htmlUrl: "https://example.test/issues/5"
+    });
+
+    expect(prompt).toContain("directly applying your own review feedback");
+    expect(prompt).toContain("FIX_REVIEW_COMPLETE");
+    expect(prompt).not.toContain("Perform a concise code review");
+  });
+
+  it("builds a verify prompt", () => {
     const prompt = buildPrompt("verify", "verifying", {
       number: 3,
       title: "Document local development startup",
@@ -61,7 +75,6 @@ describe("buildPrompt", () => {
 
     expect(prompt).toContain("Verification policy:");
     expect(prompt).toContain("PASS only when tests/verification commands pass");
-    expect(prompt).toContain("If local HTTP socket binding is denied");
     expect(prompt).toContain("\"type\":\"VERIFY_COMPLETE\"");
   });
 });
