@@ -1,25 +1,31 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { describe, expect, it, afterEach } from "vitest";
 import { loadConfig } from "../src/config.js";
 
 describe("loadConfig", () => {
-  it("loads required values and default poll interval", () => {
-    process.env.GITHUB_TOKEN = "token";
-    process.env.GITHUB_OWNER = "owner";
-    process.env.GITHUB_REPO = "repo";
-    process.env.WORKSPACE_PATH = "/tmp/workspace";
-    process.env.DEV_COMMAND = "dev";
-    process.env.REVIEW_COMMAND = "review";
-    process.env.FIX_COMMAND = "fix";
-    process.env.VERIFY_COMMAND = "verify";
-    delete process.env.POLL_INTERVAL_MS;
-    delete process.env.AGENT_TIMEOUT_MS;
-    delete process.env.AGENT_IDLE_TIMEOUT_MS;
-    delete process.env.AGENT_MAX_RETRIES;
-    delete process.env.COORDINATOR_DB_PATH;
-    delete process.env.BASE_BRANCH;
-    delete process.env.GIT_REMOTE;
+  let tmpDir: string;
 
-    const config = loadConfig();
+  afterEach(() => {
+    if (tmpDir) rmSync(tmpDir, { recursive: true });
+  });
+
+  it("loads defaults from minimal TOML", () => {
+    tmpDir = mkdtempSync(join(tmpdir(), "potts-test-"));
+    writeFileSync(join(tmpDir, "potts.toml"), `
+[github]
+owner = "owner"
+repo  = "repo"
+
+[coordinator]
+workspace = "/tmp/ws"
+
+[agent]
+backend = "codex"
+`);
+    process.env.GITHUB_TOKEN = "token";
+    const config = loadConfig(join(tmpDir, "potts.toml"));
 
     expect(config.githubToken).toBe("token");
     expect(config.baseBranch).toBe("main");
@@ -28,6 +34,40 @@ describe("loadConfig", () => {
     expect(config.agentTimeoutMs).toBe(0);
     expect(config.agentIdleTimeoutMs).toBe(300000);
     expect(config.agentMaxRetries).toBe(3);
-    expect(config.coordinatorDbPath).toBe(".potts/coordinator.sqlite");
+    expect(config.reviewLayers).toBe(1);
+    expect(config.maxReviewFixLoops).toBe(3);
+    expect(config.reviewCommands[0]).toContain("codex");
+    expect(config.reviewCommands[1]).toContain("codex");
+    expect(config.reviewCommands[2]).toContain("codex");
+    expect(config.fixCommands[0]).toContain("codex");
+  });
+
+  it("per-level model overrides apply to the correct index", () => {
+    tmpDir = mkdtempSync(join(tmpdir(), "potts-test-"));
+    writeFileSync(join(tmpDir, "potts.toml"), `
+[github]
+owner = "o"
+repo  = "r"
+
+[coordinator]
+workspace = "/tmp/ws"
+review_layers = 2
+max_review_fix_loops = 2
+
+[agent]
+backend = "opencode"
+model = "base/model"
+
+[agent.review_2]
+model = "premium/model"
+`);
+    process.env.GITHUB_TOKEN = "token";
+    const config = loadConfig(join(tmpDir, "potts.toml"));
+
+    expect(config.reviewLayers).toBe(2);
+    expect(config.maxReviewFixLoops).toBe(2);
+    expect(config.reviewCommands[0]).toContain("base/model");
+    expect(config.reviewCommands[1]).toContain("premium/model");
+    expect(config.fixCommands[0]).toContain("base/model");
   });
 });

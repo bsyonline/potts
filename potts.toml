@@ -5,29 +5,36 @@ repo  = "potts-spaces"
 # remote      = "origin"
 
 [coordinator]
-workspace        = "/Users/rolex/Dev/workspace/ai/potts-spaces"
-db_path          = "/Users/rolex/Dev/workspace/ai/potts/.potts/coordinator.sqlite"
-poll_interval_ms = 5000
-# agent_timeout_ms      = 0
+workspace             = "/Users/rolex/Dev/workspace/ai/potts-spaces"
+db_path               = "/Users/rolex/Dev/workspace/ai/potts/.potts/coordinator.sqlite"
+poll_interval_ms      = 5000
+# review_layers       = 1    # active review levels (1-3)
+# max_review_fix_loops = 3   # loops before reviewer self-fixes
+# agent_timeout_ms    = 0
 agent_idle_timeout_ms = 3600000
-# max_retries           = 3
+# max_retries         = 3
 
 [agent]
 backend = "opencode"
-model = "bailian-coding-plan/glm-5"
-
-# 各角色默认继承 [agent]，只需覆盖不同的部分
+model   = "bailian-coding-plan/glm-5"
 
 [agent.dev]
-# backend = "opencode"
-# model   = "anthropic/claude-opus-4-5"
 
-[agent.review]
-# backend = "codex"
+[agent.review_1]
+# First-pass reviewer. Inherits [agent] by default.
+# model = "bailian-coding-plan/glm-5"
 
-[agent.fix]
-# backend = "opencode"
+[agent.review_2]
+# Second-pass reviewer — use a more capable model here.
+# model = "anthropic/claude-sonnet-4-6"
+
+[agent.review_3]
+# Final approver — use the most capable model.
+# model = "anthropic/claude-opus-4-7"
+
+[agent.fixing_1]
+[agent.fixing_2]
+[agent.fixing_3]
 
 [agent.verify]
-# backend = "opencode"
 # command = "my-custom-verify-script \"$AGENT_PROMPT\""

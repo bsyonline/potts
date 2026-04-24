@@ -2,8 +2,6 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "smol-toml";
 
-// ── TOML schema ────────────────────────────────────────────────────────────────
-
 interface AgentRoleConfig {
   backend?: string;
   model?: string;
@@ -24,16 +22,20 @@ interface TomlConfig {
     agent_timeout_ms?: number;
     agent_idle_timeout_ms?: number;
     max_retries?: number;
+    review_layers?: number;
+    max_review_fix_loops?: number;
   };
   agent: AgentRoleConfig & {
     dev?: AgentRoleConfig;
-    review?: AgentRoleConfig;
-    fix?: AgentRoleConfig;
+    review_1?: AgentRoleConfig;
+    review_2?: AgentRoleConfig;
+    review_3?: AgentRoleConfig;
+    fixing_1?: AgentRoleConfig;
+    fixing_2?: AgentRoleConfig;
+    fixing_3?: AgentRoleConfig;
     verify?: AgentRoleConfig;
   };
 }
-
-// ── Backend command factory ────────────────────────────────────────────────────
 
 const BACKENDS: Record<string, (model?: string) => string> = {
   codex: () => 'codex exec --ignore-user-config --ignore-rules --full-auto "$AGENT_PROMPT"',
@@ -54,8 +56,6 @@ function buildCommand(role: AgentRoleConfig, global: AgentRoleConfig): string {
   return factory(model);
 }
 
-// ── Public types & loader ──────────────────────────────────────────────────────
-
 export interface AppConfig {
   githubToken: string;
   githubOwner: string;
@@ -68,9 +68,11 @@ export interface AppConfig {
   agentMaxRetries: number;
   coordinatorDbPath: string;
   workspacePath: string;
+  reviewLayers: number;
+  maxReviewFixLoops: number;
   devCommand: string;
-  reviewCommand: string;
-  fixCommand: string;
+  reviewCommands: [string, string, string];
+  fixCommands: [string, string, string];
   verifyCommand: string;
 }
 
@@ -94,9 +96,19 @@ export function loadConfig(configPath = "potts.toml"): AppConfig {
     agentMaxRetries: toml.coordinator.max_retries ?? 3,
     coordinatorDbPath: toml.coordinator.db_path ?? ".potts/coordinator.sqlite",
     workspacePath: toml.coordinator.workspace,
+    reviewLayers: Math.min(3, Math.max(1, toml.coordinator.review_layers ?? 1)),
+    maxReviewFixLoops: Math.max(1, toml.coordinator.max_review_fix_loops ?? 3),
     devCommand: buildCommand(g.dev ?? {}, g),
-    reviewCommand: buildCommand(g.review ?? {}, g),
-    fixCommand: buildCommand(g.fix ?? {}, g),
+    reviewCommands: [
+      buildCommand(g.review_1 ?? {}, g),
+      buildCommand(g.review_2 ?? {}, g),
+      buildCommand(g.review_3 ?? {}, g)
+    ],
+    fixCommands: [
+      buildCommand(g.fixing_1 ?? {}, g),
+      buildCommand(g.fixing_2 ?? {}, g),
+      buildCommand(g.fixing_3 ?? {}, g)
+    ],
     verifyCommand: buildCommand(g.verify ?? {}, g)
   };
 }
