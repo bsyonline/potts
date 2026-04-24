@@ -148,7 +148,7 @@ export class Coordinator {
           this.config.maxReviewFixLoops
         );
 
-        if (next.nextStage === "done" && signal.outcome === "approved") {
+        if (next.nextStage === "done" && (signal.outcome === "approved" || selfFixingLevel(stage) !== null)) {
           const prRef = await ensurePullRequest(client, this.config, activeIssue, branch);
           await mergePullRequest(client, this.config, prRef.number);
           checkoutBaseBranch(this.config);
