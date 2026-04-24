@@ -9,6 +9,7 @@ describe("loadConfig", () => {
 
   afterEach(() => {
     if (tmpDir) rmSync(tmpDir, { recursive: true });
+    delete process.env.GITHUB_TOKEN;
   });
 
   it("loads defaults from minimal TOML", () => {
@@ -68,6 +69,31 @@ model = "premium/model"
     expect(config.maxReviewFixLoops).toBe(2);
     expect(config.reviewCommands[0]).toContain("base/model");
     expect(config.reviewCommands[1]).toContain("premium/model");
+    expect(config.reviewCommands[2]).toContain("base/model");
     expect(config.fixCommands[0]).toContain("base/model");
+    expect(config.fixCommands[1]).toContain("base/model");
+    expect(config.fixCommands[2]).toContain("base/model");
+  });
+
+  it("clamps reviewLayers to 1-3 and maxReviewFixLoops minimum to 1", () => {
+    tmpDir = mkdtempSync(join(tmpdir(), "potts-test-"));
+    writeFileSync(join(tmpDir, "potts.toml"), `
+[github]
+owner = "o"
+repo  = "r"
+
+[coordinator]
+workspace = "/tmp/ws"
+review_layers = 4
+max_review_fix_loops = 0
+
+[agent]
+backend = "codex"
+`);
+    process.env.GITHUB_TOKEN = "token";
+    const config = loadConfig(join(tmpDir, "potts.toml"));
+
+    expect(config.reviewLayers).toBe(3);
+    expect(config.maxReviewFixLoops).toBe(1);
   });
 });
