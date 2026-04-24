@@ -1,0 +1,33 @@
+[github]
+owner = "bsyonline"
+repo  = "potts-spaces"
+# base_branch = "main"
+# remote      = "origin"
+
+[coordinator]
+workspace        = "/Users/rolex/Dev/workspace/ai/potts-spaces"
+db_path          = "/Users/rolex/Dev/workspace/ai/potts/.potts/coordinator.sqlite"
+poll_interval_ms = 5000
+# agent_timeout_ms      = 0
+agent_idle_timeout_ms = 3600000
+# max_retries           = 3
+
+[agent]
+backend = "opencode"
+model = "bailian-coding-plan/glm-5"
+
+# 各角色默认继承 [agent]，只需覆盖不同的部分
+
+[agent.dev]
+# backend = "opencode"
+# model   = "anthropic/claude-opus-4-5"
+
+[agent.review]
+# backend = "codex"
+
+[agent.fix]
+# backend = "opencode"
+
+[agent.verify]
+# backend = "opencode"
+# command = "my-custom-verify-script \"$AGENT_PROMPT\""
