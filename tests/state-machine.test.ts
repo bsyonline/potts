@@ -2,6 +2,14 @@ import { describe, expect, it } from "vitest";
 import { roleForStage, transition } from "../src/pipeline/state-machine.js";
 
 describe("pipeline state machine", () => {
+  it("accepts self_fixing stages as valid PipelineStage", () => {
+    // TypeScript compile-check: these must be assignable to PipelineStage
+    const stages: import("../src/types.js").PipelineStage[] = [
+      "self_fixing_1", "self_fixing_2", "self_fixing_3"
+    ];
+    expect(stages).toHaveLength(3);
+  });
+
   it("maps stages to roles", () => {
     expect(roleForStage("in_dev")).toBe("dev");
     expect(roleForStage("blocked")).toBeNull();

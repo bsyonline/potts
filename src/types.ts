@@ -1,8 +1,11 @@
+type ReviewLevel = 1 | 2 | 3;
+
 export type PipelineStage =
   | "todo"
   | "in_dev"
-  | "in_review"
-  | "fixing_review"
+  | `review_${ReviewLevel}`
+  | `fixing_${ReviewLevel}`
+  | `self_fixing_${ReviewLevel}`
   | "verifying"
   | "blocked"
   | "done";
