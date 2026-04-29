@@ -1,0 +1,157 @@
+// Shared IPC channel names and TypeScript types for main ↔ renderer communication.
+// Imported by both electron/main.ts and electron/preload.ts (and via window.potts in renderer).
+
+export const IPC = {
+  // Request/response (ipcMain.handle / ipcRenderer.invoke)
+  GET_PROJECTS:      'potts:get-projects',
+  GET_ISSUES:        'potts:get-issues',
+  GET_TASKS:         'potts:get-tasks',
+  GET_DIFF:          'potts:get-diff',
+  GET_SETTINGS:      'potts:get-settings',
+  UPDATE_SETTINGS:   'potts:update-settings',
+  START_PROJECT:     'potts:start-project',
+  STOP_PROJECT:      'potts:stop-project',
+  WINDOW_CONTROL:    'potts:window-control',
+
+  GET_AGENTS:        'potts:get-agents',
+  UPDATE_AGENTS:     'potts:update-agents',
+
+  ADD_PROJECT:       'potts:add-project',
+  TRIGGER_MANUAL_STEP: 'potts:trigger-manual-step',
+
+  // Push events (ipcMain → renderer via webContents.send)
+  TICK:              'potts:tick',
+  STAGE_CHANGED:     'potts:stage-changed',
+} as const
+
+// ─── Data shapes ────────────────────────────────────────────────
+
+export interface ProjectInfo {
+  id: string
+  name: string
+  org: string
+  repo: string           // "owner/repo"
+  description: string
+  language: string
+  defaultBranch: string
+  color: string
+  glyph: string
+  running: boolean
+  openIssues: number
+  openPRs: number
+  ciStatus: 'passing' | 'failing' | 'unknown'
+  metrics: { mergedThisWeek: number; avgCycleHours: number; reviewIterations: number }
+}
+
+/** UI-facing issue shape — maps backend PipelineStage → simplified UI status */
+export interface IssueUI {
+  number: number
+  title: string
+  labels: string[]
+  author: string
+  body: string
+  status: 'queued' | 'dev' | 'review' | 'in-review' | 'fixing' | 'blocked' | 'merged'
+  pipelineStage: string   // raw backend stage string
+  assignee: string | null
+  reviewer: string | null
+  pr: number | null
+  branch: string | null
+  filesChanged: number
+  additions: number
+  deletions: number
+  createdAt: string
+  mergedAt: string | null
+  htmlUrl: string
+  attempt: number
+}
+
+export interface DiffLine {
+  kind: 'add' | 'del' | 'ctx'
+  n: number
+  text: string
+}
+
+export interface DiffHunk {
+  header: string
+  lines: DiffLine[]
+}
+
+export interface DiffFile {
+  path: string
+  additions: number
+  deletions: number
+  hunks: DiffHunk[]
+}
+
+export interface DiffData {
+  pr: number
+  files: DiffFile[]
+}
+
+export interface TaskRecord {
+  id: number
+  issueNumber: number
+  stage: string
+  role: string
+  status: 'running' | 'succeeded' | 'failed' | 'blocked'
+  attempt: number
+  signalType: string | null
+  errorSummary: string | null
+  startedAt: string | null
+  finishedAt: string | null
+}
+
+export interface ProjectSettings {
+  reviewLayers: number
+  maxReviewFixLoops: number
+  pollIntervalMs: number
+  agentIdleTimeoutMs: number
+  agentMaxRetries: number
+  baseBranch: string
+  agentBackend: string
+  agentModel: string
+  githubOwner: string
+  githubRepo: string
+  githubToken: string   // masked on read: '••••••••' + last 4 chars
+}
+
+// ─── Add project input ─────────────────────────────────────────
+
+export interface AddProjectInput {
+  name?: string
+  owner: string
+  repo: string
+  workspace: string
+  baseBranch?: string
+  backend?: string
+  model?: string
+}
+
+// ─── Agent config ───────────────────────────────────────────────
+
+export const AGENT_ROLES = ['dev', 'review_1', 'review_2', 'review_3', 'fixing_1', 'fixing_2', 'fixing_3', 'verify'] as const
+export type AgentRole = typeof AGENT_ROLES[number]
+
+export interface AgentRoleConfig {
+  backend?: string
+  model?: string
+  command?: string
+}
+
+export interface AgentsConfig {
+  defaults: AgentRoleConfig
+  roles: Partial<Record<AgentRole, AgentRoleConfig>>
+}
+
+// ─── Push event payloads ─────────────────────────────────────────
+
+export interface TickEvent {
+  projectId: string
+  status: 'ok' | 'error'
+  issueNumber?: number
+  stage?: string
+  nextStage?: string
+  summary?: string
+  error?: string
+  ts: number
+}
