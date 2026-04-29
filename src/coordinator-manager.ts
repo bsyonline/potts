@@ -2,6 +2,8 @@ import { Coordinator } from './coordinator.js'
 import type { AppConfig } from './config.js'
 import { loadAllProjects } from './config.js'
 import { TaskStore } from './storage/task-store.js'
+import { AgentStore } from './storage/agent-store.js'
+import { join, dirname } from 'node:path'
 
 export interface ProjectConfig extends AppConfig {
   id: string
@@ -23,6 +25,7 @@ interface ProjectEntry {
   config: ProjectConfig
   coordinator: Coordinator
   taskStore: TaskStore
+  agentStore: AgentStore
   timer?: ReturnType<typeof setInterval>
   running: boolean
   ticking: boolean   // prevents overlapping tick executions
@@ -36,10 +39,11 @@ export class CoordinatorManager {
   constructor(private readonly projects: ProjectConfig[]) {
     for (const p of projects) {
       const taskStore = new TaskStore(p.coordinatorDbPath)
-      const coordinator = new Coordinator(p, (event) => {
+      const agentStore = new AgentStore(join(dirname(p.coordinatorDbPath), 'agents.sqlite'))
+      const coordinator = new Coordinator(p, agentStore, (event) => {
         this.emit(p.id, event)
       })
-      this.entries.set(p.id, { config: p, coordinator, taskStore, running: false, ticking: false, manualBusy: false })
+      this.entries.set(p.id, { config: p, coordinator, taskStore, agentStore, running: false, ticking: false, manualBusy: false })
     }
   }
 
@@ -100,14 +104,19 @@ export class CoordinatorManager {
   addProject(config: ProjectConfig): void {
     if (this.entries.has(config.id)) return  // already registered
     const taskStore = new TaskStore(config.coordinatorDbPath)
-    const coordinator = new Coordinator(config, (event) => {
+    const agentStore = new AgentStore(join(dirname(config.coordinatorDbPath), 'agents.sqlite'))
+    const coordinator = new Coordinator(config, agentStore, (event) => {
       this.emit(config.id, event)
     })
-    this.entries.set(config.id, { config, coordinator, taskStore, running: false, ticking: false, manualBusy: false })
+    this.entries.set(config.id, { config, coordinator, taskStore, agentStore, running: false, ticking: false, manualBusy: false })
   }
 
   getTaskStore(projectId: string): TaskStore | undefined {
     return this.entries.get(projectId)?.taskStore
+  }
+
+  getAgentStore(projectId: string): AgentStore | undefined {
+    return this.entries.get(projectId)?.agentStore
   }
 
   async triggerManualStep(projectId: string, issueNumber: number): Promise<void> {
@@ -145,7 +154,7 @@ export class CoordinatorManager {
       const wasRunning = entry.running
       this.stopProject(projectId)
       Object.assign(entry.config, updated)
-      entry.coordinator = new Coordinator(updated, (event) => {
+      entry.coordinator = new Coordinator(updated, entry.agentStore, (event) => {
         this.emit(projectId, event)
       })
       if (wasRunning) this.startProject(projectId)

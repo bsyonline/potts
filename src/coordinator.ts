@@ -14,20 +14,21 @@ import {
 import { findActiveIssue, listOpenIssues, pickNextTodoIssue, setPipelineStage } from "./github/issues.js";
 import { ensurePullRequest, findMergedPullRequest, findOpenPullRequest, mergePullRequest } from "./github/pulls.js";
 import { readPipelineStage } from "./github/labels.js";
-import { fixingLevel, reviewLevel, roleForStage, selfFixingLevel, transition } from "./pipeline/state-machine.js";
+import { fixLevel, reviewLevel, roleForStage, selfFixLevel, transition } from "./pipeline/state-machine.js";
 import { runAgent } from "./runner/agent-runner.js";
 import { buildPrompt } from "./runner/prompts.js";
 import { parseSignal } from "./signals/parser.js";
 import type { PipelineStage } from "./types.js";
 import { TaskStore } from "./storage/task-store.js";
+import type { AgentStore } from "./storage/agent-store.js";
 
 function isFixingStage(stage: PipelineStage): boolean {
-  return fixingLevel(stage) !== null || selfFixingLevel(stage) !== null;
+  return fixLevel(stage) !== null || selfFixLevel(stage) !== null;
 }
 
 function pairedFixingStage(stage: PipelineStage): PipelineStage | null {
   const rl = reviewLevel(stage);
-  if (rl !== null) return `fixing_${rl}` as PipelineStage;
+  if (rl !== null) return `fix_${rl}` as PipelineStage;
   return null;
 }
 
@@ -36,6 +37,7 @@ export class Coordinator {
 
   constructor(
     private readonly config: AppConfig,
+    private readonly agentStore?: AgentStore,
     private readonly onEvent?: (event: CoordinatorEvent) => void
   ) {
     this.taskStore = new TaskStore(config.coordinatorDbPath);
@@ -68,19 +70,19 @@ export class Coordinator {
       const branch = issueBranchName(nextIssue);
       ensureBranch(this.config, branch);
 
-      await setPipelineStage(client, this.config, nextIssue, "in_dev");
+      await setPipelineStage(client, this.config, nextIssue, "dev");
       await addIssueComment(
         client,
         this.config,
         nextIssue,
         [
-          "Status update: in_dev",
+          "Status update: dev",
           "",
           "Coordinator selected this issue as the next pipeline item.",
           `Working branch: ${branch}`
         ].join("\n")
       );
-      console.log("tick: moved issue to in_dev", { issueNumber: nextIssue.number });
+      console.log("tick: moved issue to dev", { issueNumber: nextIssue.number });
       return;
     }
 
@@ -136,7 +138,7 @@ export class Coordinator {
     const pr = await findOpenPullRequest(client, this.config, branch);
     extraContext = pr ? `Working branch: ${branch}\nPull request: ${pr.url}` : `Working branch: ${branch}`;
 
-    if (role === "fix" || selfFixingLevel(stage) !== null) {
+    if (role === "fixer" || selfFixLevel(stage) !== null) {
       const comments = await listIssueComments(client, this.config, activeIssue);
       const latestReviewSummary = findLatestReviewSummary(comments);
       if (latestReviewSummary) {
@@ -154,11 +156,12 @@ export class Coordinator {
 
     const attempt = this.taskStore.nextAttempt(activeIssue.number, stage, role);
     const task = this.taskStore.createRunningTask(activeIssue.number, stage, role, attempt);
+    const agent = this.agentStore?.resolveAgent(activeIssue.number, stage, role) ?? undefined;
     const prompt = buildPrompt(role, stage, activeIssue, extraContext);
 
     let signal;
     try {
-      const output = await runAgent(this.config, stage, prompt);
+      const output = await runAgent(this.config, stage, prompt, agent);
       signal = parseSignal(output);
 
       if (signal.type === "BLOCKED") {
@@ -166,9 +169,9 @@ export class Coordinator {
       } else if (signal.type === "FAILED") {
         this.taskStore.markFailed(task.id, signal.summary);
       } else {
-        if (stage === "in_dev" || isFixingStage(stage)) {
+        if (stage === "dev" || isFixingStage(stage)) {
           const commitMessage =
-            stage === "in_dev"
+            stage === "dev"
               ? `feat(issue-${activeIssue.number}): ${activeIssue.title}`
               : `fix(issue-${activeIssue.number}): address review feedback`;
 
@@ -185,7 +188,7 @@ export class Coordinator {
           this.config.maxReviewFixLoops
         );
 
-        if (next.nextStage === "done" && (signal.outcome === "approved" || selfFixingLevel(stage) !== null)) {
+        if (next.nextStage === "done" && (signal.outcome === "approved" || selfFixLevel(stage) !== null)) {
           const prRef = await ensurePullRequest(client, this.config, activeIssue, branch);
           await mergePullRequest(client, this.config, prRef.number);
           checkoutBaseBranch(this.config);
@@ -212,7 +215,7 @@ export class Coordinator {
       const errorSummary = error instanceof Error ? error.message : String(error);
       this.taskStore.markFailed(task.id, errorSummary);
 
-      if (stage === "verifying" && /not mergeable/i.test(errorSummary)) {
+      if (stage === "verify" && /not mergeable/i.test(errorSummary)) {
         signal = {
           type: "VERIFY_COMPLETE" as const,
           outcome: "fail" as const,
@@ -288,19 +291,19 @@ export class Coordinator {
       checkoutBaseBranch(this.config);
       const branch = issueBranchName(issue);
       ensureBranch(this.config, branch);
-      await setPipelineStage(client, this.config, issue, "in_dev");
+      await setPipelineStage(client, this.config, issue, "dev");
       await addIssueComment(
         client,
         this.config,
         issue,
         [
-          "Status update: in_dev",
+          "Status update: dev",
           "",
           "Manually triggered dev stage.",
           `Working branch: ${branch}`,
         ].join("\n")
       );
-      this.onEvent?.({ type: "stage-changed", issueNumber, from: stage ?? "todo", to: "in_dev" });
+      this.onEvent?.({ type: "stage-changed", issueNumber, from: stage ?? "todo", to: "dev" });
       return;
     }
 
