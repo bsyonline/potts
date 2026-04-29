@@ -85,6 +85,12 @@ export function App() {
     reloadProjects()
   }, [reloadIssues, reloadProjects]))
 
+  const handleSyncProject = useCallback(async (projectId: string) => {
+    if (!isElectron) return
+    const data = await window.potts.getIssues(projectId).catch(() => null)
+    if (data) setIssuesByProject((prev) => ({ ...prev, [projectId]: data }))
+  }, [])
+
 
   // Coordinator running state toggle
   const handleToggleRun = useCallback(async () => {
@@ -158,6 +164,7 @@ export function App() {
               activeProjectId={activeProjectId ?? DEMO_PROJECT.id}
               onSelectProject={(id) => { handleSetActiveProject(id); setView('pipeline') }}
               issuesByProject={issuesByProject}
+              onSyncProject={handleSyncProject}
               onProjectAdded={async (newProjectId) => {
                 await reloadProjects()
                 handleSetActiveProject(newProjectId)

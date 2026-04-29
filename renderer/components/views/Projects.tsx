@@ -90,17 +90,27 @@ function AddProjectModal({ onClose, onSuccess }: { onClose: () => void; onSucces
 
 // ── Projects grid ─────────────────────────────────────────────────
 
-export const ProjectsView = ({ projects, activeProjectId, onSelectProject, issuesByProject, onProjectAdded, onProjectDeleted }: {
+export const ProjectsView = ({ projects, activeProjectId, onSelectProject, issuesByProject, onProjectAdded, onProjectDeleted, onSyncProject }: {
   projects: ProjectInfo[]
   activeProjectId: string
   onSelectProject: (id: string) => void
   issuesByProject: Record<string, IssueUI[]>
   onProjectAdded?: (projectId: string) => void
   onProjectDeleted?: () => void
+  onSyncProject?: (projectId: string) => Promise<void>
 }) => {
   const [showAdd, setShowAdd] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [syncing, setSyncing] = useState<string | null>(null)
   const { deleteProject, loading: deleting } = useDeleteProject()
+
+  const handleSync = async (e: React.MouseEvent, projectId: string) => {
+    e.stopPropagation()
+    if (!onSyncProject || syncing) return
+    setSyncing(projectId)
+    await onSyncProject(projectId)
+    setSyncing(null)
+  }
 
   const handleDelete = async (projectId: string) => {
     const result = await deleteProject(projectId)
@@ -175,13 +185,25 @@ export const ProjectsView = ({ projects, activeProjectId, onSelectProject, issue
                     {p.id === activeProjectId
                       ? <Pill tone="accent"><Icon name="dot" size={10} /> Active</Pill>
                       : <span className="muted-text">Click to open →</span>}
-                    <button
-                      className="btn btn-ghost btn-xs project-card-delete"
-                      title="Remove project"
-                      onClick={(e) => { e.stopPropagation(); setConfirmDelete(p.id) }}
-                    >
-                      <Icon name="x" size={12} />
-                    </button>
+                    <div className="project-card-actions">
+                      {onSyncProject && (
+                        <button
+                          className="btn btn-ghost btn-xs"
+                          title="Sync from GitHub"
+                          disabled={syncing === p.id}
+                          onClick={(e) => handleSync(e, p.id)}
+                        >
+                          <Icon name={syncing === p.id ? 'loader' : 'refresh'} size={12} />
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-ghost btn-xs project-card-delete"
+                        title="Remove project"
+                        onClick={(e) => { e.stopPropagation(); setConfirmDelete(p.id) }}
+                      >
+                        <Icon name="x" size={12} />
+                      </button>
+                    </div>
                   </>
                 )}
               </div>
