@@ -227,8 +227,8 @@ const AgentTriggerPanel = ({ issue, projectId, onSync }: {
   projectId: string
   onSync: () => void
 }) => {
-  const [running, setRunning] = React.useState(false)
-  const [error, setError] = React.useState<string | null>(null)
+  const [running, setRunning] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const trigger = stageToTriggerLabel(issue.pipelineStage)
   if (!trigger) return null
