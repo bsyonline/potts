@@ -64,7 +64,7 @@ app.whenReady().then(() => {
   registerIssuesHandler(manager)
   registerDiffHandler(manager)
   registerSettingsHandler(manager)
-  registerAgentsHandler()
+  registerAgentsHandler(manager)
 
   if (mainWindow) {
     registerEventForwarder(mainWindow, manager)

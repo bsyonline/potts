@@ -10,10 +10,11 @@ function toUiStatus(stage: string | null): IssueUI['status'] {
   if (!stage || stage === 'todo') return 'queued'
   if (stage === 'done') return 'merged'
   if (stage === 'blocked') return 'blocked'
-  if (stage.startsWith('in_dev')) return 'dev'
-  if (stage.startsWith('review') || stage.startsWith('self_fixing')) return 'review'
-  if (stage.startsWith('fixing')) return 'fixing'
-  if (stage === 'verifying') return 'review'
+  if (stage === 'dev' || stage === 'in_dev') return 'dev'
+  if (stage.startsWith('review') || stage.startsWith('self_fix') || stage.startsWith('self_fixing')) return 'review'
+  if (stage.startsWith('fix') || stage.startsWith('fixing')) return 'fixing'
+  if (stage === 'verify' || stage === 'verifying') return 'review'
+  if (stage === 'brainstorm' || stage === 'design' || stage === 'plan') return 'dev'
   return 'queued'
 }
 

@@ -13,8 +13,27 @@ export const IPC = {
   STOP_PROJECT:      'potts:stop-project',
   WINDOW_CONTROL:    'potts:window-control',
 
+  /** @deprecated use CREATE_AGENT / LIST_AGENTS / UPDATE_AGENT / DELETE_AGENT */
   GET_AGENTS:        'potts:get-agents',
+  /** @deprecated use UPDATE_AGENT */
   UPDATE_AGENTS:     'potts:update-agents',
+
+  // Agent CRUD
+  LIST_AGENTS:       'potts:list-agents',
+  CREATE_AGENT:      'potts:create-agent',
+  UPDATE_AGENT:      'potts:update-agent',
+  DELETE_AGENT:      'potts:delete-agent',
+
+  // Pipeline config
+  GET_PIPELINE_CONFIG: 'potts:get-pipeline-config',
+  SET_PIPELINE_CONFIG: 'potts:set-pipeline-config',
+
+  // Issue-level agent overrides
+  SET_ISSUE_AGENT:   'potts:set-issue-agent',
+  DELETE_ISSUE_AGENT: 'potts:delete-issue-agent',
+
+  // Skills
+  LIST_SKILLS:       'potts:list-skills',
 
   ADD_PROJECT:       'potts:add-project',
   DELETE_PROJECT:    'potts:delete-project',
@@ -130,18 +149,48 @@ export interface AddProjectInput {
 
 // ─── Agent config ───────────────────────────────────────────────
 
+/** @deprecated — kept for backward-compat with TOML-based agent config */
 export const AGENT_ROLES = ['dev', 'review_1', 'review_2', 'review_3', 'fixing_1', 'fixing_2', 'fixing_3', 'verify'] as const
+/** @deprecated */
 export type AgentRole = typeof AGENT_ROLES[number]
 
+/** @deprecated */
 export interface AgentRoleConfig {
   backend?: string
   model?: string
   command?: string
 }
 
+/** @deprecated */
 export interface AgentsConfig {
   defaults: AgentRoleConfig
   roles: Partial<Record<AgentRole, AgentRoleConfig>>
+}
+
+// ─── New agent types ─────────────────────────────────────────────
+
+export interface AgentDefinitionUI {
+  id: number
+  name: string
+  role: string
+  prompt: string | null
+  command: string | null
+  skills: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export type AgentDefinitionInput = Omit<AgentDefinitionUI, 'id' | 'createdAt' | 'updatedAt'>
+
+export interface PipelineStageConfigUI {
+  stage: string
+  agentId: number | null
+  enabled: boolean
+}
+
+export interface SkillInfo {
+  path: string
+  name: string
 }
 
 // ─── Push event payloads ─────────────────────────────────────────
