@@ -1,7 +1,8 @@
-import type { Octokit } from "@octokit/rest";
 import type { AppConfig } from "./config.js";
+import type { CoordinatorEvent } from "./coordinator-manager.js";
 import { checkoutBaseBranch, commitAllChanges, ensureBranch, isBranchAheadOfBase, issueBranchName, pushBranch } from "./git/workflow.js";
 import { createGitHubClient } from "./github/client.js";
+import type { Octokit } from "@octokit/rest";
 import {
   addIssueComment,
   buildBlockedFailureSummary,
@@ -11,22 +12,14 @@ import {
   listIssueComments
 } from "./github/comments.js";
 import { findActiveIssue, listOpenIssues, pickNextTodoIssue, setPipelineStage } from "./github/issues.js";
-import { readPipelineStage } from "./github/labels.js";
 import { ensurePullRequest, findMergedPullRequest, findOpenPullRequest, mergePullRequest } from "./github/pulls.js";
+import { readPipelineStage } from "./github/labels.js";
 import { fixingLevel, reviewLevel, roleForStage, selfFixingLevel, transition } from "./pipeline/state-machine.js";
 import { runAgent } from "./runner/agent-runner.js";
 import { buildPrompt } from "./runner/prompts.js";
 import { parseSignal } from "./signals/parser.js";
-import type { IssueRef, PipelineStage } from "./types.js";
+import type { PipelineStage } from "./types.js";
 import { TaskStore } from "./storage/task-store.js";
-
-export interface CoordinatorEvent {
-  type: "stage-changed";
-  issueNumber: number;
-  from: PipelineStage | string;
-  to: PipelineStage | string;
-  summary?: string;
-}
 
 function isFixingStage(stage: PipelineStage): boolean {
   return fixingLevel(stage) !== null || selfFixingLevel(stage) !== null;
@@ -40,13 +33,61 @@ function pairedFixingStage(stage: PipelineStage): PipelineStage | null {
 
 export class Coordinator {
   private readonly taskStore: TaskStore;
-  onEvent?: (event: CoordinatorEvent) => void;
 
-  constructor(private readonly config: AppConfig) {
+  constructor(
+    private readonly config: AppConfig,
+    private readonly onEvent?: (event: CoordinatorEvent) => void
+  ) {
     this.taskStore = new TaskStore(config.coordinatorDbPath);
   }
 
-  private async runActiveIssue(client: Octokit, activeIssue: IssueRef): Promise<void> {
+  async tick(): Promise<void> {
+    const client = createGitHubClient(this.config);
+    const issues = await listOpenIssues(client, this.config);
+    const activeIssue = findActiveIssue(issues);
+
+    console.log("tick", {
+      openIssues: issues.length,
+      activeIssue: activeIssue?.number ?? null
+    });
+
+    if (!activeIssue) {
+      const nextIssue = pickNextTodoIssue(issues);
+      if (!nextIssue) {
+        console.log("tick: no todo issues available");
+        return;
+      }
+
+      console.log("tick: selecting next issue", {
+        issueNumber: nextIssue.number,
+        title: nextIssue.title,
+        labels: nextIssue.labels
+      });
+
+      checkoutBaseBranch(this.config);
+      const branch = issueBranchName(nextIssue);
+      ensureBranch(this.config, branch);
+
+      await setPipelineStage(client, this.config, nextIssue, "in_dev");
+      await addIssueComment(
+        client,
+        this.config,
+        nextIssue,
+        [
+          "Status update: in_dev",
+          "",
+          "Coordinator selected this issue as the next pipeline item.",
+          `Working branch: ${branch}`
+        ].join("\n")
+      );
+      console.log("tick: moved issue to in_dev", { issueNumber: nextIssue.number });
+      return;
+    }
+
+    await this.runActiveIssue(client, activeIssue);
+  }
+
+  private async runActiveIssue(client: Octokit, activeIssue: any): Promise<void> {
     const stage = readPipelineStage(activeIssue.labels) as PipelineStage | null;
     if (!stage) return;
 
@@ -61,6 +102,10 @@ export class Coordinator {
     const branch = issueBranchName(activeIssue);
     ensureBranch(this.config, branch);
 
+    // Guard: if a merged PR already exists for this branch AND the branch has
+    // commits ahead of base, the work is done — auto-advance to 'done'.
+    // Skip the guard when the branch is freshly created (no commits yet) to avoid
+    // falsely resolving issues against stale PRs from a previous run.
     try {
       const baseBranch = this.config.baseBranch ?? "main";
       const branchHasWork = isBranchAheadOfBase(this.config, branch, baseBranch);
@@ -83,9 +128,10 @@ export class Coordinator {
         }
       }
     } catch {
-      // Non-fatal
+      // Non-fatal: if the check fails, continue with normal processing
     }
 
+    // Build extra context: PR link + review summary for fix and self_fix stages
     let extraContext: string | undefined;
     const pr = await findOpenPullRequest(client, this.config, branch);
     extraContext = pr ? `Working branch: ${branch}\nPull request: ${pr.url}` : `Working branch: ${branch}`;
@@ -100,6 +146,7 @@ export class Coordinator {
       }
     }
 
+    // For review stages, pre-compute how many fix loops have already completed
     const fixStage = pairedFixingStage(stage);
     const fixingLoopCount = fixStage
       ? this.taskStore.completedFixLoops(activeIssue.number, fixStage)
@@ -226,52 +273,6 @@ export class Coordinator {
     await setPipelineStage(client, this.config, activeIssue, next.nextStage);
     this.onEvent?.({ type: 'stage-changed', issueNumber: activeIssue.number, from: stage, to: next.nextStage, summary: signal.summary });
     console.log("runActiveIssue: updated issue stage", { issueNumber: activeIssue.number, nextStage: next.nextStage });
-  }
-
-  async tick(): Promise<void> {
-    const client = createGitHubClient(this.config);
-    const issues = await listOpenIssues(client, this.config);
-    const activeIssue = findActiveIssue(issues);
-
-    console.log("tick", {
-      openIssues: issues.length,
-      activeIssue: activeIssue?.number ?? null
-    });
-
-    if (!activeIssue) {
-      const nextIssue = pickNextTodoIssue(issues);
-      if (!nextIssue) {
-        console.log("tick: no todo issues available");
-        return;
-      }
-
-      console.log("tick: selecting next issue", {
-        issueNumber: nextIssue.number,
-        title: nextIssue.title,
-        labels: nextIssue.labels
-      });
-
-      checkoutBaseBranch(this.config);
-      const branch = issueBranchName(nextIssue);
-      ensureBranch(this.config, branch);
-
-      await setPipelineStage(client, this.config, nextIssue, "in_dev");
-      await addIssueComment(
-        client,
-        this.config,
-        nextIssue,
-        [
-          "Status update: in_dev",
-          "",
-          "Coordinator selected this issue as the next pipeline item.",
-          `Working branch: ${branch}`
-        ].join("\n")
-      );
-      console.log("tick: moved issue to in_dev", { issueNumber: nextIssue.number });
-      return;
-    }
-
-    await this.runActiveIssue(client, activeIssue);
   }
 
   async tickForIssue(issueNumber: number): Promise<void> {

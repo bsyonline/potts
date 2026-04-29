@@ -86,6 +86,7 @@ export async function mergePullRequest(client: Octokit, config: AppConfig, prNum
   });
 }
 
+/** Find a merged (closed + merged_at) PR for the given head branch. */
 export async function findMergedPullRequest(
   client: Octokit,
   config: AppConfig,
@@ -96,14 +97,9 @@ export async function findMergedPullRequest(
     repo: config.githubRepo,
     state: "closed",
     head: `${config.githubOwner}:${headBranch}`,
-    per_page: 10
+    per_page: 10,
   });
-
-  const merged = response.data.find((pr) => pr.merged_at !== null);
+  const merged = response.data.find((pr) => pr.merged_at != null);
   if (!merged) return null;
-
-  return {
-    number: merged.number,
-    url: merged.html_url
-  };
+  return { number: merged.number, url: merged.html_url };
 }
