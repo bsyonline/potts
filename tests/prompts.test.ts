@@ -3,7 +3,7 @@ import { buildPrompt } from "../src/runner/prompts.js";
 
 describe("buildPrompt", () => {
   it("builds a review prompt", () => {
-    const prompt = buildPrompt("review", "review_1", {
+    const prompt = buildPrompt("reviewer", "review_1", {
       number: 7,
       title: "Add coordinator",
       labels: ["pipeline:review_1"],
@@ -18,10 +18,10 @@ describe("buildPrompt", () => {
   });
 
   it("builds a dev prompt", () => {
-    const prompt = buildPrompt("dev", "in_dev", {
+    const prompt = buildPrompt("developer", "dev", {
       number: 1,
       title: "Add hello endpoint",
-      labels: ["pipeline:in_dev"],
+      labels: ["pipeline:dev"],
       createdAt: "2026-04-23T08:00:00Z",
       htmlUrl: "https://example.test/issues/1"
     });
@@ -33,12 +33,12 @@ describe("buildPrompt", () => {
 
   it("builds a fix prompt with injected review context", () => {
     const prompt = buildPrompt(
-      "fix",
-      "fixing_1",
+      "fixer",
+      "fix_1",
       {
         number: 1,
         title: "Add hello endpoint",
-        labels: ["pipeline:fixing_1"],
+        labels: ["pipeline:fix_1"],
         createdAt: "2026-04-23T08:00:00Z",
         htmlUrl: "https://example.test/issues/1"
       },
@@ -51,10 +51,10 @@ describe("buildPrompt", () => {
   });
 
   it("builds a self_fix prompt that bypasses review and applies feedback directly", () => {
-    const prompt = buildPrompt("review", "self_fixing_1", {
+    const prompt = buildPrompt("reviewer", "self_fix_1", {
       number: 5,
       title: "Add caching layer",
-      labels: ["pipeline:self_fixing_1"],
+      labels: ["pipeline:self_fix_1"],
       createdAt: "2026-04-24T10:00:00Z",
       htmlUrl: "https://example.test/issues/5"
     });
@@ -65,10 +65,10 @@ describe("buildPrompt", () => {
   });
 
   it("builds a verify prompt", () => {
-    const prompt = buildPrompt("verify", "verifying", {
+    const prompt = buildPrompt("verifier", "verify", {
       number: 3,
       title: "Document local development startup",
-      labels: ["pipeline:verifying"],
+      labels: ["pipeline:verify"],
       createdAt: "2026-04-24T02:00:00Z",
       htmlUrl: "https://example.test/issues/3"
     });

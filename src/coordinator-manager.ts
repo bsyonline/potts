@@ -4,6 +4,66 @@ import { loadAllProjects } from './config.js'
 import { TaskStore } from './storage/task-store.js'
 import { AgentStore } from './storage/agent-store.js'
 import { join, dirname } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { parse as parseToml } from 'smol-toml'
+import type { AgentRole } from './types.js'
+
+// ─── TOML migration helper ────────────────────────────────────────────────────
+
+const TOML_ROLE_TO_AGENT_ROLE: Record<string, AgentRole> = {
+  dev:       'developer',
+  review_1:  'reviewer',
+  review_2:  'reviewer',
+  review_3:  'reviewer',
+  fixing_1:  'fixer',
+  fixing_2:  'fixer',
+  fixing_3:  'fixer',
+  verify:    'verifier',
+}
+
+function migrateTomlAgents(agentStore: AgentStore, tomlPath: string): void {
+  // Idempotent — skip if agents already exist
+  if (agentStore.listAgents().length > 0) return
+
+  let toml: Record<string, unknown>
+  try {
+    toml = parseToml(readFileSync(tomlPath, 'utf8')) as Record<string, unknown>
+  } catch {
+    return // potts.toml missing or unparseable — nothing to migrate
+  }
+
+  const agentSection = (toml.agent ?? {}) as Record<string, unknown>
+  const defaultCmd = agentSection.command as string | undefined
+  const defaultModel = agentSection.model as string | undefined
+  const defaultBackend = agentSection.backend as string | undefined
+
+  // Create a "default" developer agent if global settings are present
+  if (defaultBackend || defaultModel || defaultCmd) {
+    agentStore.createAgent({
+      name: 'default',
+      role: 'developer',
+      prompt: null,
+      command: defaultCmd ?? null,
+      skills: [],
+    })
+  }
+
+  // Create per-role agents from [agent.<role>] sections
+  for (const [tomlRole, agentRole] of Object.entries(TOML_ROLE_TO_AGENT_ROLE)) {
+    const section = agentSection[tomlRole] as Record<string, unknown> | undefined
+    if (!section) continue
+    const cmd = section.command as string | undefined
+    if (!cmd) continue // only migrate entries with an explicit command override
+    const name = `${tomlRole}-agent`
+    agentStore.createAgent({
+      name,
+      role: agentRole,
+      prompt: null,
+      command: cmd,
+      skills: [],
+    })
+  }
+}
 
 export interface ProjectConfig extends AppConfig {
   id: string
@@ -37,9 +97,11 @@ export class CoordinatorManager {
   private readonly callbacks: EventCallback[] = []
 
   constructor(private readonly projects: ProjectConfig[]) {
+    const tomlPath = join(process.cwd(), 'potts.toml')
     for (const p of projects) {
       const taskStore = new TaskStore(p.coordinatorDbPath)
       const agentStore = new AgentStore(join(dirname(p.coordinatorDbPath), 'agents.sqlite'))
+      migrateTomlAgents(agentStore, tomlPath)
       const coordinator = new Coordinator(p, agentStore, (event) => {
         this.emit(p.id, event)
       })
