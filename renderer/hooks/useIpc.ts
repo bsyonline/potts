@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
 import type {
   ProjectInfo, IssueUI, TaskRecord, DiffData, ProjectSettings,
-  AgentsConfig, AgentRoleConfig, AgentRole, AddProjectInput
+  AgentsConfig, AgentRoleConfig, AgentRole, AddProjectInput,
+  AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, SkillInfo
 } from '../../electron/ipc/ipc-types'
 
 // Type declaration for the window.potts API exposed by preload
@@ -14,8 +15,19 @@ declare global {
       getDiff: (projectId: string, prNumber: number) => Promise<DiffData | null>
       getSettings: (projectId: string) => Promise<ProjectSettings | null>
       updateSettings: (projectId: string, patch: Partial<ProjectSettings>) => Promise<{ ok: boolean; error?: string }>
+      /** @deprecated */
       getAgents: () => Promise<AgentsConfig | null>
+      /** @deprecated */
       updateAgents: (role: 'default' | AgentRole, key: keyof AgentRoleConfig, value: string | undefined) => Promise<{ ok: boolean; error?: string }>
+      listAgents: (projectId: string) => Promise<AgentDefinitionUI[]>
+      createAgent: (projectId: string, input: AgentDefinitionInput) => Promise<AgentDefinitionUI>
+      updateAgent: (projectId: string, id: number, patch: Partial<AgentDefinitionInput>) => Promise<AgentDefinitionUI | null>
+      deleteAgent: (projectId: string, id: number) => Promise<boolean>
+      getPipelineConfig: (projectId: string) => Promise<PipelineStageConfigUI[]>
+      setPipelineConfig: (projectId: string, stage: string, agentId: number | null, enabled?: boolean) => Promise<{ ok: boolean }>
+      setIssueAgent: (projectId: string, issueNumber: number, stage: string, agentId: number) => Promise<{ ok: boolean }>
+      deleteIssueAgent: (projectId: string, issueNumber: number, stage: string) => Promise<boolean>
+      listSkills: () => Promise<SkillInfo[]>
       startProject: (projectId: string) => Promise<{ running: boolean }>
       stopProject: (projectId: string) => Promise<{ running: boolean }>
       addProject: (input: AddProjectInput) => Promise<{ ok: boolean; projectId?: string; error?: string }>
@@ -202,3 +214,73 @@ export function useAgents() {
 
   return { agents, saving, reload: load, update }
 }
+
+export function useAgentStore(projectId: string | null) {
+  const [agents, setAgents] = useState<AgentDefinitionUI[]>([])
+  const [loading, setLoading] = useState(false)
+
+  const load = useCallback(async () => {
+    if (!isElectron || !projectId) return
+    setLoading(true)
+    try { setAgents(await window.potts.listAgents(projectId)) }
+    catch { /* ignore */ }
+    finally { setLoading(false) }
+  }, [projectId])
+
+  useEffect(() => { load() }, [load])
+
+  const create = useCallback(async (input: AgentDefinitionInput) => {
+    if (!isElectron || !projectId) return null
+    const agent = await window.potts.createAgent(projectId, input)
+    setAgents((prev) => [...prev, agent])
+    return agent
+  }, [projectId])
+
+  const update = useCallback(async (id: number, patch: Partial<AgentDefinitionInput>) => {
+    if (!isElectron || !projectId) return null
+    const agent = await window.potts.updateAgent(projectId, id, patch)
+    if (agent) setAgents((prev) => prev.map((a) => a.id === id ? agent : a))
+    return agent
+  }, [projectId])
+
+  const remove = useCallback(async (id: number) => {
+    if (!isElectron || !projectId) return false
+    const ok = await window.potts.deleteAgent(projectId, id)
+    if (ok) setAgents((prev) => prev.filter((a) => a.id !== id))
+    return ok
+  }, [projectId])
+
+  return { agents, loading, reload: load, create, update, remove }
+}
+
+export function usePipelineConfig(projectId: string | null) {
+  const [config, setConfig] = useState<PipelineStageConfigUI[]>([])
+
+  const load = useCallback(async () => {
+    if (!isElectron || !projectId) return
+    const data = await window.potts.getPipelineConfig(projectId).catch(() => [])
+    setConfig(data)
+  }, [projectId])
+
+  useEffect(() => { load() }, [load])
+
+  const set = useCallback(async (stage: string, agentId: number | null, enabled?: boolean) => {
+    if (!isElectron || !projectId) return
+    await window.potts.setPipelineConfig(projectId, stage, agentId, enabled)
+    load()
+  }, [projectId, load])
+
+  return { config, reload: load, set }
+}
+
+export function useSkills() {
+  const [skills, setSkills] = useState<SkillInfo[]>([])
+
+  useEffect(() => {
+    if (!isElectron) return
+    window.potts.listSkills().then(setSkills).catch(() => {})
+  }, [])
+
+  return skills
+}
+
