@@ -1041,6 +1041,11 @@ code, .mono { font-family: var(--font-mono); font-size: 0.92em; }
   display: flex; align-items: center; gap: 8px;
   padding-top: 4px;
 }
+.project-card-delete { margin-left: auto; opacity: 0; transition: opacity 0.15s; }
+.project-card:hover .project-card-delete { opacity: 1; }
+.delete-confirm { display: flex; align-items: center; gap: 6px; flex: 1; }
+.btn-danger { background: oklch(45% 0.2 25); color: white; border: none; }
+.btn-danger:hover { background: oklch(40% 0.22 25); }
 
 /* ── Project switcher ─────────────────────────────────────────── */
 .project-switcher { position: relative; padding-bottom: 12px; border-bottom: 1px solid var(--line-1); }

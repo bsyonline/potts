@@ -2,13 +2,13 @@ import React, { useState } from 'react'
 import type { ProjectInfo, IssueUI } from '../../../electron/ipc/ipc-types'
 import type { AddProjectInput } from '../../../electron/ipc/ipc-types'
 import { Icon, Pill, Topbar } from '../ui'
-import { useAddProject } from '../../hooks/useIpc'
+import { useAddProject, useDeleteProject } from '../../hooks/useIpc'
 
 // ── Add Project modal ──────────────────────────────────────────────
 
 const EMPTY_FORM: AddProjectInput = { owner: '', repo: '', workspace: '', name: '', baseBranch: 'main', backend: '', model: '' }
 
-function AddProjectModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: () => void }) {
+function AddProjectModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (projectId: string) => void }) {
   const [form, setForm] = useState<AddProjectInput>(EMPTY_FORM)
   const [err, setErr] = useState<string | null>(null)
   const { addProject, loading } = useAddProject()
@@ -30,7 +30,7 @@ function AddProjectModal({ onClose, onSuccess }: { onClose: () => void; onSucces
     }
     const result = await addProject(input)
     if (result.ok) {
-      onSuccess()
+      onSuccess(result.projectId ?? `${input.owner}-${input.repo}`)
       onClose()
     } else {
       setErr(result.error ?? 'Unknown error')
@@ -90,14 +90,25 @@ function AddProjectModal({ onClose, onSuccess }: { onClose: () => void; onSucces
 
 // ── Projects grid ─────────────────────────────────────────────────
 
-export const ProjectsView = ({ projects, activeProjectId, onSelectProject, issuesByProject, onProjectAdded }: {
+export const ProjectsView = ({ projects, activeProjectId, onSelectProject, issuesByProject, onProjectAdded, onProjectDeleted }: {
   projects: ProjectInfo[]
   activeProjectId: string
   onSelectProject: (id: string) => void
   issuesByProject: Record<string, IssueUI[]>
-  onProjectAdded?: () => void
+  onProjectAdded?: (projectId: string) => void
+  onProjectDeleted?: () => void
 }) => {
   const [showAdd, setShowAdd] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const { deleteProject, loading: deleting } = useDeleteProject()
+
+  const handleDelete = async (projectId: string) => {
+    const result = await deleteProject(projectId)
+    if (result.ok) {
+      setConfirmDelete(null)
+      onProjectDeleted?.()
+    }
+  }
 
   return (
     <div className="view view-projects">
@@ -113,7 +124,7 @@ export const ProjectsView = ({ projects, activeProjectId, onSelectProject, issue
       {showAdd && (
         <AddProjectModal
           onClose={() => setShowAdd(false)}
-          onSuccess={() => { onProjectAdded?.() }}
+          onSuccess={(projectId) => { onProjectAdded?.(projectId) }}
         />
       )}
       <div className="projects-grid">
@@ -122,11 +133,12 @@ export const ProjectsView = ({ projects, activeProjectId, onSelectProject, issue
           const inFlight = issues.filter((i) => !['queued', 'merged'].includes(i.status === 'in-review' ? 'review' : i.status)).length
           const queued = issues.filter((i) => i.status === 'queued').length
           const merged = issues.filter((i) => i.status === 'merged').length
+          const isConfirming = confirmDelete === p.id
           return (
             <div
               key={p.id}
               className={`project-card ${p.id === activeProjectId ? 'active' : ''}`}
-              onClick={() => onSelectProject(p.id)}
+              onClick={() => !isConfirming && onSelectProject(p.id)}
             >
               <div className="project-card-head">
                 <div className="project-card-emblem" style={{ background: p.color }}>{p.glyph}</div>
@@ -150,9 +162,28 @@ export const ProjectsView = ({ projects, activeProjectId, onSelectProject, issue
                 <div><span className="stat-num">{issues.length}</span><span className="stat-key">Total</span></div>
               </div>
               <div className="project-card-foot">
-                {p.id === activeProjectId
-                  ? <Pill tone="accent"><Icon name="dot" size={10} /> Active</Pill>
-                  : <span className="muted-text">Click to open →</span>}
+                {isConfirming ? (
+                  <div className="delete-confirm" onClick={(e) => e.stopPropagation()}>
+                    <span className="muted-text">Remove from Potts?</span>
+                    <button className="btn btn-danger btn-xs" disabled={deleting} onClick={() => handleDelete(p.id)}>
+                      {deleting ? 'Removing…' : 'Remove'}
+                    </button>
+                    <button className="btn btn-ghost btn-xs" onClick={() => setConfirmDelete(null)}>Cancel</button>
+                  </div>
+                ) : (
+                  <>
+                    {p.id === activeProjectId
+                      ? <Pill tone="accent"><Icon name="dot" size={10} /> Active</Pill>
+                      : <span className="muted-text">Click to open →</span>}
+                    <button
+                      className="btn btn-ghost btn-xs project-card-delete"
+                      title="Remove project"
+                      onClick={(e) => { e.stopPropagation(); setConfirmDelete(p.id) }}
+                    >
+                      <Icon name="x" size={12} />
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           )

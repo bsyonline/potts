@@ -18,7 +18,8 @@ declare global {
       updateAgents: (role: 'default' | AgentRole, key: keyof AgentRoleConfig, value: string | undefined) => Promise<{ ok: boolean; error?: string }>
       startProject: (projectId: string) => Promise<{ running: boolean }>
       stopProject: (projectId: string) => Promise<{ running: boolean }>
-      addProject: (input: AddProjectInput) => Promise<{ ok: boolean; error?: string }>
+      addProject: (input: AddProjectInput) => Promise<{ ok: boolean; projectId?: string; error?: string }>
+      deleteProject: (projectId: string) => Promise<{ ok: boolean; error?: string }>
       triggerManualStep: (projectId: string, issueNumber: number) => Promise<void>
       windowControl: (action: 'close' | 'minimize' | 'maximize') => void
       onTick: (cb: (event: import('../../electron/ipc/ipc-types').TickEvent) => void) => () => void
@@ -89,7 +90,7 @@ export function useIssues(projectId: string | null) {
 export function useAddProject() {
   const [loading, setLoading] = useState(false)
 
-  const addProject = useCallback(async (input: AddProjectInput): Promise<{ ok: boolean; error?: string }> => {
+  const addProject = useCallback(async (input: AddProjectInput): Promise<{ ok: boolean; projectId?: string; error?: string }> => {
     if (!isElectron) return { ok: false, error: 'Not running in Electron' }
     setLoading(true)
     try {
@@ -100,6 +101,22 @@ export function useAddProject() {
   }, [])
 
   return { addProject, loading }
+}
+
+export function useDeleteProject() {
+  const [loading, setLoading] = useState(false)
+
+  const deleteProject = useCallback(async (projectId: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!isElectron) return { ok: false, error: 'Not running in Electron' }
+    setLoading(true)
+    try {
+      return await window.potts.deleteProject(projectId)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  return { deleteProject, loading }
 }
 
 export function useDiff(projectId: string | null, prNumber: number | null) {

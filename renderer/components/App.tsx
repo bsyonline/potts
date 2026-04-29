@@ -85,6 +85,16 @@ export function App() {
     reloadProjects()
   }, [reloadIssues, reloadProjects]))
 
+  // Refresh when window regains focus (e.g. after running reset script in terminal)
+  useEffect(() => {
+    const handleFocus = () => {
+      reloadProjects()
+      reloadIssues()
+    }
+    window.addEventListener('focus', handleFocus)
+    return () => window.removeEventListener('focus', handleFocus)
+  }, [reloadProjects, reloadIssues])
+
   // Coordinator running state toggle
   const handleToggleRun = useCallback(async () => {
     if (!activeProjectId || !isElectron) return
@@ -157,7 +167,19 @@ export function App() {
               activeProjectId={activeProjectId ?? DEMO_PROJECT.id}
               onSelectProject={(id) => { handleSetActiveProject(id); setView('pipeline') }}
               issuesByProject={issuesByProject}
-              onProjectAdded={reloadProjects}
+              onProjectAdded={async (newProjectId) => {
+                await reloadProjects()
+                handleSetActiveProject(newProjectId)
+                setView('issues')
+              }}
+              onProjectDeleted={async () => {
+                await reloadProjects()
+                // If deleted project was active, switch to first remaining project
+                setActiveProjectId((prev) => {
+                  const remaining = realProjects.filter((p) => p.id !== prev)
+                  return remaining[0]?.id ?? null
+                })
+              }}
             />
           )}
           {view === 'pipeline' && (

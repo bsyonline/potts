@@ -19,6 +19,33 @@ function glyphFor(name: string): string {
   return (name[0] ?? '?').toUpperCase()
 }
 
+/** Remove the [[projects]] block with the given id from the raw TOML string */
+function removeProjectBlock(raw: string, projectId: string): string {
+  const lines = raw.split('\n')
+  let blockStart = -1
+  let blockEnd = lines.length
+
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].trim() === '[[projects]]') {
+      // Find end of this block (next [[projects]] or end of file)
+      let j = i + 1
+      while (j < lines.length && lines[j].trim() !== '[[projects]]') j++
+      // Check if this block has our id
+      const idLine = lines.slice(i, j).find((l) => /^\s*id\s*=/.test(l))
+      const match = idLine?.match(/^\s*id\s*=\s*["'](.+?)["']/)
+      if (match && match[1] === projectId) {
+        blockStart = i
+        blockEnd = j
+        break
+      }
+    }
+  }
+
+  if (blockStart === -1) return raw
+  const kept = [...lines.slice(0, blockStart), ...lines.slice(blockEnd)]
+  return kept.join('\n').replace(/\n{3,}/g, '\n\n')
+}
+
 /** Append a new [[projects]] block to the raw TOML string */
 function appendProjectBlock(raw: string, input: AddProjectInput): string {
   const id = `${input.owner}-${input.repo}`
@@ -76,17 +103,30 @@ export function registerProjectsHandler(manager: CoordinatorManager): void {
     return { running: manager.isRunning(projectId) }
   })
 
-  ipcMain.handle(IPC.ADD_PROJECT, async (_, input: AddProjectInput): Promise<{ ok: boolean; error?: string }> => {
+  ipcMain.handle(IPC.ADD_PROJECT, async (_, input: AddProjectInput): Promise<{ ok: boolean; projectId?: string; error?: string }> => {
     try {
       const configPath = resolve('potts.toml')
       const raw = readFileSync(configPath, 'utf8')
       const updated = appendProjectBlock(raw, input)
       writeFileSync(configPath, updated, 'utf8')
-      // Load all fresh configs and register any new ones with the manager
       const fresh = loadAllProjects()
       for (const p of fresh) {
         manager.addProject(p)
       }
+      const projectId = `${input.owner}-${input.repo}`
+      return { ok: true, projectId }
+    } catch (e) {
+      return { ok: false, error: String(e) }
+    }
+  })
+
+  ipcMain.handle(IPC.DELETE_PROJECT, async (_, projectId: string): Promise<{ ok: boolean; error?: string }> => {
+    try {
+      const configPath = resolve('potts.toml')
+      const raw = readFileSync(configPath, 'utf8')
+      const updated = removeProjectBlock(raw, projectId)
+      writeFileSync(configPath, updated, 'utf8')
+      manager.removeProject(projectId)
       return { ok: true }
     } catch (e) {
       return { ok: false, error: String(e) }

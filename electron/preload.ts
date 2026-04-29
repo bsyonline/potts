@@ -42,8 +42,11 @@ contextBridge.exposeInMainWorld('potts', {
   stopProject: (projectId: string): Promise<{ running: boolean }> =>
     ipcRenderer.invoke(IPC.STOP_PROJECT, projectId),
 
-  addProject: (input: AddProjectInput): Promise<{ ok: boolean; error?: string }> =>
+  addProject: (input: AddProjectInput): Promise<{ ok: boolean; projectId?: string; error?: string }> =>
     ipcRenderer.invoke(IPC.ADD_PROJECT, input),
+
+  deleteProject: (projectId: string): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IPC.DELETE_PROJECT, projectId),
 
   triggerManualStep: (projectId: string, issueNumber: number): Promise<void> =>
     ipcRenderer.invoke(IPC.TRIGGER_MANUAL_STEP, { projectId, issueNumber }),

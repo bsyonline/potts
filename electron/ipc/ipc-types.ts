@@ -17,6 +17,7 @@ export const IPC = {
   UPDATE_AGENTS:     'potts:update-agents',
 
   ADD_PROJECT:       'potts:add-project',
+  DELETE_PROJECT:    'potts:delete-project',
   TRIGGER_MANUAL_STEP: 'potts:trigger-manual-step',
 
   // Push events (ipcMain → renderer via webContents.send)

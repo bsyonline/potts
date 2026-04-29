@@ -126,6 +126,13 @@ export class CoordinatorManager {
     this.callbacks.push(cb)
   }
 
+  removeProject(projectId: string): void {
+    const entry = this.entries.get(projectId)
+    if (!entry) return
+    if (entry.running) this.stopProject(projectId)
+    this.entries.delete(projectId)
+  }
+
   reloadProjectConfig(projectId: string): void {
     // Reload the config from disk and update the running coordinator
     try {
