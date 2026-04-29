@@ -77,7 +77,9 @@ export function registerIssuesHandler(manager: CoordinatorManager): void {
           .filter(Boolean)
 
         const stage = readPipelineStage(labels)
-        const uiStatus = issue.state === 'closed' ? 'merged' : toUiStatus(stage)
+        // A closed issue without a pipeline label is genuinely merged/done.
+        // If it still has a pipeline label (e.g. after a reset), respect that label.
+        const uiStatus = (issue.state === 'closed' && !stage) ? 'merged' : toUiStatus(stage)
 
         const branch = branchName(issue.title, issue.number)
         const pr = prByBranch.get(branch) ?? null
