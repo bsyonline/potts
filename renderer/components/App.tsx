@@ -85,15 +85,6 @@ export function App() {
     reloadProjects()
   }, [reloadIssues, reloadProjects]))
 
-  // Refresh when window regains focus (e.g. after running reset script in terminal)
-  useEffect(() => {
-    const handleFocus = () => {
-      reloadProjects()
-      reloadIssues()
-    }
-    window.addEventListener('focus', handleFocus)
-    return () => window.removeEventListener('focus', handleFocus)
-  }, [reloadProjects, reloadIssues])
 
   // Coordinator running state toggle
   const handleToggleRun = useCallback(async () => {
