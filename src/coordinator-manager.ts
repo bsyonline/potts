@@ -11,6 +11,7 @@ interface ProjectEntry {
   config: ProjectConfig;
   coordinator: Coordinator;
   running: boolean;
+  manualBusy: boolean;
   intervalId?: ReturnType<typeof setInterval>;
 }
 
@@ -24,6 +25,7 @@ export class CoordinatorManager {
         config,
         coordinator,
         running: false,
+        manualBusy: false,
       });
     }
   }
@@ -32,6 +34,7 @@ export class CoordinatorManager {
     const entry = this.entries.get(projectId);
     if (!entry) throw new Error(`Project ${projectId} not found`);
     if (entry.running) return;
+    if (entry.manualBusy) throw new Error(`Cannot start project while a manual step is running`);
 
     entry.running = true;
     entry.intervalId = setInterval(() => {
@@ -63,6 +66,11 @@ export class CoordinatorManager {
     const entry = this.entries.get(projectId);
     if (!entry) throw new Error(`Project ${projectId} not found`);
     if (entry.running) throw new Error(`Cannot trigger manual step while project is running`);
-    await entry.coordinator.tickForIssue(issueNumber);
+    entry.manualBusy = true;
+    try {
+      await entry.coordinator.tickForIssue(issueNumber);
+    } finally {
+      entry.manualBusy = false;
+    }
   }
 }
