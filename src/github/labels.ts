@@ -3,6 +3,21 @@ import type { PipelineStage } from "../types.js";
 export const PIPELINE_PREFIX = "pipeline:";
 export const PRIORITY_PREFIX = "priority:";
 
+/**
+ * Backward-compat alias map for old stage names stored in GitHub labels.
+ * Keys are old names; values are the canonical new names.
+ */
+const STAGE_ALIASES: Record<string, PipelineStage> = {
+  in_dev: "dev",
+  verifying: "verify",
+  fixing_1: "fix_1",
+  fixing_2: "fix_2",
+  fixing_3: "fix_3",
+  self_fixing_1: "self_fix_1",
+  self_fixing_2: "self_fix_2",
+  self_fixing_3: "self_fix_3",
+};
+
 export function pipelineLabel(stage: PipelineStage): string {
   return `${PIPELINE_PREFIX}${stage}`;
 }
@@ -17,7 +32,8 @@ export function readPipelineStage(labels: string[]): PipelineStage | null {
     return null;
   }
 
-  return stageLabel.slice(PIPELINE_PREFIX.length) as PipelineStage;
+  const raw = stageLabel.slice(PIPELINE_PREFIX.length);
+  return (STAGE_ALIASES[raw] ?? raw) as PipelineStage;
 }
 
 export function readPriorityRank(labels: string[]): number {
