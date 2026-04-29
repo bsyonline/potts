@@ -88,7 +88,7 @@ export const IssuesView = ({ project, issues, agents, selectedIssue, setSelected
         </div>
         <div className="issues-detail">
           {selected
-            ? <IssueDetail issue={selected} agents={agents} onOpenReview={onOpenReview} project={project} />
+            ? <IssueDetail issue={selected} agents={agents} onOpenReview={onOpenReview} project={project} onSync={onSync ?? (() => {})} />
             : <Empty title="No issue selected" body="Pick one from the list" />}
         </div>
       </div>
@@ -96,11 +96,12 @@ export const IssuesView = ({ project, issues, agents, selectedIssue, setSelected
   )
 }
 
-const IssueDetail = ({ issue, agents, onOpenReview, project }: {
+const IssueDetail = ({ issue, agents, onOpenReview, project, onSync }: {
   issue: IssueUI
   agents: SimAgent[]
   onOpenReview: (issue: IssueUI) => void
   project: ProjectInfo
+  onSync: () => void
 }) => {
   const dev = agents.find((a) => a.id === issue.assignee)
   const rev = agents.find((a) => a.id === (issue.reviewer ?? undefined))
@@ -192,7 +193,77 @@ const IssueDetail = ({ issue, agents, onOpenReview, project }: {
             </div>
           )}
         </div>
+        {!project.running && typeof window !== 'undefined' && window.potts && (
+          <AgentTriggerPanel
+            issue={issue}
+            projectId={project.id}
+            onSync={onSync}
+          />
+        )}
       </div>
+    </div>
+  )
+}
+
+function stageToTriggerLabel(pipelineStage: string): { stageLabel: string; buttonLabel: string } | null {
+  if (!pipelineStage || pipelineStage === 'done' || pipelineStage === 'blocked') return null
+  if (pipelineStage === 'todo' || pipelineStage === 'in_dev') {
+    return { stageLabel: 'Dev stage', buttonLabel: 'Run Dev Agent' }
+  }
+  if (pipelineStage.startsWith('review_') || pipelineStage === 'verifying') {
+    return { stageLabel: 'Review stage', buttonLabel: 'Run Review Agent' }
+  }
+  if (pipelineStage.startsWith('fixing_')) {
+    return { stageLabel: 'Fix stage', buttonLabel: 'Run Fix Agent' }
+  }
+  if (pipelineStage.startsWith('self_fixing_')) {
+    return { stageLabel: 'Self-fix stage', buttonLabel: 'Run Review Agent' }
+  }
+  return null
+}
+
+const AgentTriggerPanel = ({ issue, projectId, onSync }: {
+  issue: IssueUI
+  projectId: string
+  onSync: () => void
+}) => {
+  const [running, setRunning] = React.useState(false)
+  const [error, setError] = React.useState<string | null>(null)
+
+  const trigger = stageToTriggerLabel(issue.pipelineStage)
+  if (!trigger) return null
+
+  const handleTrigger = async () => {
+    if (running) return
+    setRunning(true)
+    setError(null)
+    try {
+      await window.potts.triggerManualStep(projectId, issue.number)
+    } catch (e) {
+      setError(String(e))
+    } finally {
+      setRunning(false)
+      onSync()
+    }
+  }
+
+  return (
+    <div className="issue-section issue-trigger-panel">
+      <div className="section-label">{trigger.stageLabel}</div>
+      {error && (
+        <div className="trigger-error">
+          <Icon name="warning" size={13} /> {error}
+        </div>
+      )}
+      <button
+        className="btn btn-primary"
+        onClick={handleTrigger}
+        disabled={running}
+        style={{ marginTop: 8 }}
+      >
+        <Icon name={running ? 'refresh' : 'play'} size={13} />
+        {running ? 'Running…' : trigger.buttonLabel}
+      </button>
     </div>
   )
 }
