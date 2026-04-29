@@ -252,7 +252,7 @@ const AgentTriggerPanel = ({ issue, projectId, onSync }: {
       <div className="section-label">{trigger.stageLabel}</div>
       {error && (
         <div className="trigger-error">
-          <Icon name="warning" size={13} /> {error}
+          <Icon name="x" size={13} /> {error}
         </div>
       )}
       <button
