@@ -85,3 +85,25 @@ export async function mergePullRequest(client: Octokit, config: AppConfig, prNum
     merge_method: "squash"
   });
 }
+
+export async function findMergedPullRequest(
+  client: Octokit,
+  config: AppConfig,
+  headBranch: string
+): Promise<PullRequestRef | null> {
+  const response = await client.pulls.list({
+    owner: config.githubOwner,
+    repo: config.githubRepo,
+    state: "closed",
+    head: `${config.githubOwner}:${headBranch}`,
+    per_page: 10
+  });
+
+  const merged = response.data.find((pr) => pr.merged_at !== null);
+  if (!merged) return null;
+
+  return {
+    number: merged.number,
+    url: merged.html_url
+  };
+}

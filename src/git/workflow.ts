@@ -164,3 +164,17 @@ export function commitAllChanges(config: AppConfig, message: string): boolean {
 export function pushBranch(config: AppConfig, branch: string): void {
   runGit(config, ["push", "-u", config.gitRemote, branch]);
 }
+
+export function isBranchAheadOfBase(config: AppConfig, branch: string, baseBranch: string): boolean {
+  try {
+    const result = spawnSync(
+      "git",
+      ["rev-list", "--count", `${baseBranch}..${branch}`],
+      { cwd: config.workspacePath, encoding: "utf8" }
+    );
+    if (result.status !== 0) return false;
+    return parseInt((result.stdout ?? "0").trim(), 10) > 0;
+  } catch {
+    return false;
+  }
+}

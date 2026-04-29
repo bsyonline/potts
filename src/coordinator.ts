@@ -1,5 +1,6 @@
+import type { Octokit } from "@octokit/rest";
 import type { AppConfig } from "./config.js";
-import { checkoutBaseBranch, commitAllChanges, ensureBranch, issueBranchName, pushBranch } from "./git/workflow.js";
+import { checkoutBaseBranch, commitAllChanges, ensureBranch, isBranchAheadOfBase, issueBranchName, pushBranch } from "./git/workflow.js";
 import { createGitHubClient } from "./github/client.js";
 import {
   addIssueComment,
@@ -10,13 +11,22 @@ import {
   listIssueComments
 } from "./github/comments.js";
 import { findActiveIssue, listOpenIssues, pickNextTodoIssue, setPipelineStage } from "./github/issues.js";
-import { ensurePullRequest, findOpenPullRequest, mergePullRequest } from "./github/pulls.js";
+import { readPipelineStage } from "./github/labels.js";
+import { ensurePullRequest, findMergedPullRequest, findOpenPullRequest, mergePullRequest } from "./github/pulls.js";
 import { fixingLevel, reviewLevel, roleForStage, selfFixingLevel, transition } from "./pipeline/state-machine.js";
 import { runAgent } from "./runner/agent-runner.js";
 import { buildPrompt } from "./runner/prompts.js";
 import { parseSignal } from "./signals/parser.js";
-import type { PipelineStage } from "./types.js";
+import type { IssueRef, PipelineStage } from "./types.js";
 import { TaskStore } from "./storage/task-store.js";
+
+export interface CoordinatorEvent {
+  type: "stage-changed";
+  issueNumber: number;
+  from: PipelineStage | string;
+  to: PipelineStage | string;
+  summary?: string;
+}
 
 function isFixingStage(stage: PipelineStage): boolean {
   return fixingLevel(stage) !== null || selfFixingLevel(stage) !== null;
@@ -30,71 +40,52 @@ function pairedFixingStage(stage: PipelineStage): PipelineStage | null {
 
 export class Coordinator {
   private readonly taskStore: TaskStore;
+  onEvent?: (event: CoordinatorEvent) => void;
 
   constructor(private readonly config: AppConfig) {
     this.taskStore = new TaskStore(config.coordinatorDbPath);
   }
 
-  async tick(): Promise<void> {
-    const client = createGitHubClient(this.config);
-    const issues = await listOpenIssues(client, this.config);
-    const activeIssue = findActiveIssue(issues);
-
-    console.log("tick", {
-      openIssues: issues.length,
-      activeIssue: activeIssue?.number ?? null
-    });
-
-    if (!activeIssue) {
-      const nextIssue = pickNextTodoIssue(issues);
-      if (!nextIssue) {
-        console.log("tick: no todo issues available");
-        return;
-      }
-
-      console.log("tick: selecting next issue", {
-        issueNumber: nextIssue.number,
-        title: nextIssue.title,
-        labels: nextIssue.labels
-      });
-
-      checkoutBaseBranch(this.config);
-      const branch = issueBranchName(nextIssue);
-      ensureBranch(this.config, branch);
-
-      await setPipelineStage(client, this.config, nextIssue, "in_dev");
-      await addIssueComment(
-        client,
-        this.config,
-        nextIssue,
-        [
-          "Status update: in_dev",
-          "",
-          "Coordinator selected this issue as the next pipeline item.",
-          `Working branch: ${branch}`
-        ].join("\n")
-      );
-      console.log("tick: moved issue to in_dev", { issueNumber: nextIssue.number });
-      return;
-    }
-
-    const stage = activeIssue.labels
-      .find((label) => label.startsWith("pipeline:"))
-      ?.slice("pipeline:".length) as PipelineStage | undefined;
+  private async runActiveIssue(client: Octokit, activeIssue: IssueRef): Promise<void> {
+    const stage = readPipelineStage(activeIssue.labels) as PipelineStage | null;
     if (!stage) return;
 
     const role = roleForStage(stage);
     if (!role) {
-      console.log("tick: active issue has no runnable role", { issueNumber: activeIssue.number, stage });
+      console.log("runActiveIssue: active issue has no runnable role", { issueNumber: activeIssue.number, stage });
       return;
     }
 
-    console.log("tick: running agent", { issueNumber: activeIssue.number, stage, role });
+    console.log("runActiveIssue: running agent", { issueNumber: activeIssue.number, stage, role });
 
     const branch = issueBranchName(activeIssue);
     ensureBranch(this.config, branch);
 
-    // Build extra context: PR link + review summary for fix and self_fix stages
+    try {
+      const baseBranch = this.config.baseBranch ?? "main";
+      const branchHasWork = isBranchAheadOfBase(this.config, branch, baseBranch);
+      if (branchHasWork) {
+        const mergedPr = await findMergedPullRequest(client, this.config, branch);
+        if (mergedPr) {
+          console.log("runActiveIssue: branch already merged, auto-advancing to done", {
+            issueNumber: activeIssue.number,
+            branch,
+            prNumber: mergedPr.number,
+          });
+          await addIssueComment(
+            client, this.config, activeIssue,
+            `Auto-resolved: PR #${mergedPr.number} was already merged into \`${this.config.baseBranch}\`. Marking as done.`
+          );
+          await setPipelineStage(client, this.config, activeIssue, "done");
+          checkoutBaseBranch(this.config);
+          this.onEvent?.({ type: "stage-changed", issueNumber: activeIssue.number, from: stage, to: "done", summary: `PR #${mergedPr.number} already merged` });
+          return;
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+
     let extraContext: string | undefined;
     const pr = await findOpenPullRequest(client, this.config, branch);
     extraContext = pr ? `Working branch: ${branch}\nPull request: ${pr.url}` : `Working branch: ${branch}`;
@@ -109,7 +100,6 @@ export class Coordinator {
       }
     }
 
-    // For review stages, pre-compute how many fix loops have already completed
     const fixStage = pairedFixingStage(stage);
     const fixingLoopCount = fixStage
       ? this.taskStore.completedFixLoops(activeIssue.number, fixStage)
@@ -156,7 +146,7 @@ export class Coordinator {
 
         this.taskStore.markSucceeded(task.id, signal);
 
-        console.log("tick: received signal", {
+        console.log("runActiveIssue: received signal", {
           issueNumber: activeIssue.number,
           stage,
           role,
@@ -167,7 +157,8 @@ export class Coordinator {
 
         await addIssueComment(client, this.config, activeIssue, buildStageSummary(role, stage, signal));
         await setPipelineStage(client, this.config, activeIssue, next.nextStage);
-        console.log("tick: updated issue stage", { issueNumber: activeIssue.number, nextStage: next.nextStage });
+        this.onEvent?.({ type: 'stage-changed', issueNumber: activeIssue.number, from: stage, to: next.nextStage, summary: signal.summary });
+        console.log("runActiveIssue: updated issue stage", { issueNumber: activeIssue.number, nextStage: next.nextStage });
         return;
       }
     } catch (error) {
@@ -188,7 +179,7 @@ export class Coordinator {
             activeIssue,
             buildRetrySummary(role, stage, attempt, this.config.agentMaxRetries, errorSummary)
           );
-          console.log("tick: retry scheduled", {
+          console.log("runActiveIssue: retry scheduled", {
             issueNumber: activeIssue.number,
             stage,
             role,
@@ -220,7 +211,7 @@ export class Coordinator {
       this.config.maxReviewFixLoops
     );
 
-    console.log("tick: received signal", {
+    console.log("runActiveIssue: received signal", {
       issueNumber: activeIssue.number,
       stage,
       role,
@@ -233,6 +224,89 @@ export class Coordinator {
       await addIssueComment(client, this.config, activeIssue, buildStageSummary(role, stage, signal));
     }
     await setPipelineStage(client, this.config, activeIssue, next.nextStage);
-    console.log("tick: updated issue stage", { issueNumber: activeIssue.number, nextStage: next.nextStage });
+    this.onEvent?.({ type: 'stage-changed', issueNumber: activeIssue.number, from: stage, to: next.nextStage, summary: signal.summary });
+    console.log("runActiveIssue: updated issue stage", { issueNumber: activeIssue.number, nextStage: next.nextStage });
+  }
+
+  async tick(): Promise<void> {
+    const client = createGitHubClient(this.config);
+    const issues = await listOpenIssues(client, this.config);
+    const activeIssue = findActiveIssue(issues);
+
+    console.log("tick", {
+      openIssues: issues.length,
+      activeIssue: activeIssue?.number ?? null
+    });
+
+    if (!activeIssue) {
+      const nextIssue = pickNextTodoIssue(issues);
+      if (!nextIssue) {
+        console.log("tick: no todo issues available");
+        return;
+      }
+
+      console.log("tick: selecting next issue", {
+        issueNumber: nextIssue.number,
+        title: nextIssue.title,
+        labels: nextIssue.labels
+      });
+
+      checkoutBaseBranch(this.config);
+      const branch = issueBranchName(nextIssue);
+      ensureBranch(this.config, branch);
+
+      await setPipelineStage(client, this.config, nextIssue, "in_dev");
+      await addIssueComment(
+        client,
+        this.config,
+        nextIssue,
+        [
+          "Status update: in_dev",
+          "",
+          "Coordinator selected this issue as the next pipeline item.",
+          `Working branch: ${branch}`
+        ].join("\n")
+      );
+      console.log("tick: moved issue to in_dev", { issueNumber: nextIssue.number });
+      return;
+    }
+
+    await this.runActiveIssue(client, activeIssue);
+  }
+
+  async tickForIssue(issueNumber: number): Promise<void> {
+    const client = createGitHubClient(this.config);
+    const issues = await listOpenIssues(client, this.config);
+    const issue = issues.find((i) => i.number === issueNumber);
+    if (!issue) throw new Error(`Issue #${issueNumber} not found among open issues`);
+
+    const stage = readPipelineStage(issue.labels);
+
+    if (!stage || stage === "todo") {
+      console.log("tickForIssue: starting dev stage", { issueNumber });
+      checkoutBaseBranch(this.config);
+      const branch = issueBranchName(issue);
+      ensureBranch(this.config, branch);
+      await setPipelineStage(client, this.config, issue, "in_dev");
+      await addIssueComment(
+        client,
+        this.config,
+        issue,
+        [
+          "Status update: in_dev",
+          "",
+          "Manually triggered dev stage.",
+          `Working branch: ${branch}`,
+        ].join("\n")
+      );
+      this.onEvent?.({ type: "stage-changed", issueNumber, from: stage ?? "todo", to: "in_dev" });
+      return;
+    }
+
+    if (stage === "done" || stage === "blocked") {
+      throw new Error(`Issue #${issueNumber} is in stage '${stage}' and cannot be triggered`);
+    }
+
+    await this.runActiveIssue(client, issue);
   }
 }
