@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import type { IssueUI, ProjectInfo } from '../../../electron/ipc/ipc-types'
 import { Icon, Pill, Avatar, StatusBadge, Topbar, Empty, labelTone } from '../ui'
 import type { SimAgent } from '../../hooks/useSimulation'
+import { useAgentStore } from '../../hooks/useIpc'
 
 export const IssuesView = ({ project, issues, agents, selectedIssue, setSelectedIssue, onOpenReview, syncError, syncing, onSync }: {
   project: ProjectInfo
@@ -207,16 +208,19 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onSync }: {
 
 function stageToTriggerLabel(pipelineStage: string): { stageLabel: string; buttonLabel: string } | null {
   if (!pipelineStage || pipelineStage === 'done' || pipelineStage === 'blocked') return null
-  if (pipelineStage === 'todo' || pipelineStage === 'in_dev') {
+  if (pipelineStage === 'todo' || pipelineStage === 'dev' || pipelineStage === 'in_dev') {
     return { stageLabel: 'Dev stage', buttonLabel: 'Run Dev Agent' }
   }
-  if (pipelineStage.startsWith('review_') || pipelineStage === 'verifying') {
+  if (pipelineStage === 'brainstorm') return { stageLabel: 'Brainstorm stage', buttonLabel: 'Run Brainstorm Agent' }
+  if (pipelineStage === 'design') return { stageLabel: 'Design stage', buttonLabel: 'Run Design Agent' }
+  if (pipelineStage === 'plan') return { stageLabel: 'Plan stage', buttonLabel: 'Run Plan Agent' }
+  if (pipelineStage.startsWith('review_') || pipelineStage === 'verify' || pipelineStage === 'verifying') {
     return { stageLabel: 'Review stage', buttonLabel: 'Run Review Agent' }
   }
-  if (pipelineStage.startsWith('fixing_')) {
+  if (pipelineStage.startsWith('fix_') || pipelineStage.startsWith('fixing_')) {
     return { stageLabel: 'Fix stage', buttonLabel: 'Run Fix Agent' }
   }
-  if (pipelineStage.startsWith('self_fixing_')) {
+  if (pipelineStage.startsWith('self_fix_') || pipelineStage.startsWith('self_fixing_')) {
     return { stageLabel: 'Self-fix stage', buttonLabel: 'Run Review Agent' }
   }
   return null
@@ -229,15 +233,32 @@ const AgentTriggerPanel = ({ issue, projectId, onSync }: {
 }) => {
   const [running, setRunning] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [overrideAgentId, setOverrideAgentId] = useState<number | ''>('')
+  const { agents } = useAgentStore(projectId)
 
   const trigger = stageToTriggerLabel(issue.pipelineStage)
   if (!trigger) return null
+
+  // Role matching for this stage
+  const stageRole = (stage: string): string => {
+    if (stage === 'dev' || stage === 'in_dev' || stage === 'brainstorm' || stage === 'design' || stage === 'plan') return stage === 'brainstorm' ? 'brainstormer' : stage === 'design' ? 'designer' : stage === 'plan' ? 'planner' : 'developer'
+    if (stage.startsWith('review_') || stage === 'verify') return 'reviewer'
+    if (stage.startsWith('fix_') || stage.startsWith('fixing_')) return 'fixer'
+    if (stage.startsWith('self_fix_') || stage.startsWith('self_fixing_')) return 'reviewer'
+    return 'developer'
+  }
+  const matchedRole = stageRole(issue.pipelineStage)
+  const roleAgents = agents.filter((a) => a.role === matchedRole)
 
   const handleTrigger = async () => {
     if (running) return
     setRunning(true)
     setError(null)
     try {
+      // Write override if user selected a specific agent
+      if (overrideAgentId !== '' && window.potts.setIssueAgent) {
+        await window.potts.setIssueAgent(projectId, issue.number, issue.pipelineStage, Number(overrideAgentId))
+      }
       await window.potts.triggerManualStep(projectId, issue.number)
     } catch (e) {
       setError(String(e))
@@ -250,6 +271,23 @@ const AgentTriggerPanel = ({ issue, projectId, onSync }: {
   return (
     <div className="issue-section issue-trigger-panel">
       <div className="section-label">{trigger.stageLabel}</div>
+      {roleAgents.length > 0 && (
+        <div style={{ marginBottom: 8 }}>
+          <label style={{ fontSize: 11, color: 'var(--text-3)', display: 'block', marginBottom: 4 }}>
+            Agent override (optional)
+          </label>
+          <select
+            value={overrideAgentId}
+            onChange={(e) => setOverrideAgentId(e.target.value === '' ? '' : Number(e.target.value))}
+            style={{ fontSize: 12, background: 'var(--surface-2)', color: 'var(--text-1)', border: '1px solid var(--line-2)', borderRadius: 5, padding: '3px 8px' }}
+          >
+            <option value="">Auto (resolve by role)</option>
+            {roleAgents.map((a) => (
+              <option key={a.id} value={a.id}>{a.name}</option>
+            ))}
+          </select>
+        </div>
+      )}
       {error && (
         <div className="trigger-error">
           <Icon name="x" size={13} /> {error}
@@ -259,7 +297,7 @@ const AgentTriggerPanel = ({ issue, projectId, onSync }: {
         className="btn btn-primary"
         onClick={handleTrigger}
         disabled={running}
-        style={{ marginTop: 8 }}
+        style={{ marginTop: 4 }}
       >
         <Icon name={running ? 'refresh' : 'play'} size={13} />
         {running ? 'Running…' : trigger.buttonLabel}

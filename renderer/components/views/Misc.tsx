@@ -2,7 +2,7 @@ import React, { useState, useCallback } from 'react'
 import type { IssueUI, ProjectInfo, AgentRole, AgentRoleConfig, AgentDefinitionUI, AgentDefinitionInput } from '../../../electron/ipc/ipc-types'
 import { Icon, Pill, Avatar, Topbar } from '../ui'
 import type { SimAgent, ActivityEvent } from '../../hooks/useSimulation'
-import { useSettings, useAgents, useAgentStore, useSkills } from '../../hooks/useIpc'
+import { useSettings, useAgents, useAgentStore, useSkills, usePipelineConfig } from '../../hooks/useIpc'
 
 // ── Activity Timeline ─────────────────────────────────────────────
 export const ActivityView = ({ activity, agents }: { activity: ActivityEvent[]; agents: SimAgent[] }) => {
@@ -359,12 +359,16 @@ const AgentInlineField = (p: FieldEditProps) => (
 // ── Settings ──────────────────────────────────────────────────────
 export const SettingsView = ({ project }: { project: ProjectInfo }) => {
   const { settings, update } = useSettings(project.id)
+  const { config: pipelineConfig, set: setPipeline } = usePipelineConfig(project.id)
+  const { agents } = useAgentStore(project.id)
   const [saved, setSaved] = useState(false)
 
   const handleUpdate = async (patch: Parameters<typeof update>[0]) => {
     const res = await update(patch)
     if (res.ok) { setSaved(true); setTimeout(() => setSaved(false), 2000) }
   }
+
+  const PIPELINE_STAGES = ['brainstorm', 'design', 'plan', 'dev', 'review_1', 'review_2', 'review_3', 'fix_1', 'fix_2', 'fix_3', 'verify']
 
   return (
     <div className="view view-settings">
@@ -423,6 +427,27 @@ export const SettingsView = ({ project }: { project: ProjectInfo }) => {
             onSave={(v) => handleUpdate({ agentIdleTimeoutMs: Number(v) })}
           />
         </SettingsBlock>
+
+        {agents.length > 0 && (
+          <SettingsBlock title="Pipeline agent assignments" hint="Assign a specific agent to each pipeline stage">
+            {PIPELINE_STAGES.map((stage) => {
+              const cfg = pipelineConfig.find((c) => c.stage === stage)
+              return (
+                <div key={stage} className="field-row">
+                  <div className="field-label" style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>{stage}</div>
+                  <select
+                    value={cfg?.agentId ?? ''}
+                    style={{ fontSize: 12, background: 'var(--surface-2)', color: 'var(--text-1)', border: '1px solid var(--line-2)', borderRadius: 5, padding: '2px 6px' }}
+                    onChange={(e) => setPipeline(stage, e.target.value === '' ? null : Number(e.target.value))}
+                  >
+                    <option value="">Auto (by role)</option>
+                    {agents.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.role})</option>)}
+                  </select>
+                </div>
+              )
+            })}
+          </SettingsBlock>
+        )}
       </div>
     </div>
   )
