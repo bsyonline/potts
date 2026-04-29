@@ -1,9 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react'
-import type { IssueUI, ProjectInfo, AgentRole, AgentRoleConfig } from '../../../electron/ipc/ipc-types'
-import { AGENT_ROLES } from '../../../electron/ipc/ipc-types'
+import React, { useState, useCallback } from 'react'
+import type { IssueUI, ProjectInfo, AgentRole, AgentRoleConfig, AgentDefinitionUI, AgentDefinitionInput } from '../../../electron/ipc/ipc-types'
 import { Icon, Pill, Avatar, Topbar } from '../ui'
 import type { SimAgent, ActivityEvent } from '../../hooks/useSimulation'
-import { useSettings, useAgents } from '../../hooks/useIpc'
+import { useSettings, useAgents, useAgentStore, useSkills } from '../../hooks/useIpc'
 
 // ── Activity Timeline ─────────────────────────────────────────────
 export const ActivityView = ({ activity, agents }: { activity: ActivityEvent[]; agents: SimAgent[] }) => {
@@ -46,193 +45,240 @@ export const ActivityView = ({ activity, agents }: { activity: ActivityEvent[]; 
   )
 }
 
-// ── Agents Roster + Config ────────────────────────────────────────
+// ── Agents CRUD view ─────────────────────────────────────────────
 
-// Visual metadata for each role key
-const ROLE_META: Record<string, { label: string; avatar: string; color: string }> = {
-  dev:      { label: 'Developer', avatar: 'D', color: 'oklch(62% 0.16 265)' },
-  review_1: { label: 'Reviewer 1', avatar: 'R', color: 'oklch(64% 0.14 25)' },
-  review_2: { label: 'Reviewer 2', avatar: 'R', color: 'oklch(60% 0.17 335)' },
-  review_3: { label: 'Reviewer 3', avatar: 'R', color: 'oklch(56% 0.19 310)' },
-  fixer:    { label: 'Fixer',      avatar: 'F', color: 'oklch(60% 0.16 45)' },
-  verify:   { label: 'Verifier',   avatar: 'V', color: 'oklch(58% 0.14 155)' },
+const ROLE_COLORS: Record<string, string> = {
+  developer:   'oklch(62% 0.16 265)',
+  reviewer:    'oklch(64% 0.14 25)',
+  fixer:       'oklch(60% 0.16 45)',
+  verifier:    'oklch(58% 0.14 155)',
+  brainstormer:'oklch(60% 0.17 210)',
+  designer:    'oklch(60% 0.17 335)',
+  planner:     'oklch(56% 0.19 290)',
 }
 
-// Fixer maps to fixing_1 in TOML (fixing_2 and fixing_3 inherit from it)
-const FIXER_TOML_ROLE: AgentRole = 'fixing_1'
+const ALL_ROLES = ['developer', 'reviewer', 'fixer', 'verifier', 'brainstormer', 'designer', 'planner'] as const
 
-type EditState = { role: 'default' | AgentRole; field: keyof AgentRoleConfig }
+interface AgentModalProps {
+  agent?: AgentDefinitionUI
+  skills: { path: string; name: string }[]
+  onSave: (input: AgentDefinitionInput) => void
+  onClose: () => void
+}
 
-export const AgentsView = ({
-  agents: simAgents,
-  issues,
-  projectId,
-}: {
-  agents: SimAgent[]
-  issues: IssueUI[]
-  projectId: string | null
-}) => {
-  const { agents, saving, update } = useAgents()
-  const { settings } = useSettings(projectId)
-  const [editing, setEditing] = useState<EditState | null>(null)
-  const [draft, setDraft] = useState('')
-  const [saved, setSaved] = useState(false)
+function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
+  const [name, setName] = useState(agent?.name ?? '')
+  const [role, setRole] = useState<string>(agent?.role ?? 'developer')
+  const [prompt, setPrompt] = useState(agent?.prompt ?? '')
+  const [command, setCommand] = useState(agent?.command ?? '')
+  const [selectedSkills, setSelectedSkills] = useState<string[]>(agent?.skills ?? [])
 
-  // Derive which review slots to show based on reviewLayers (default 1)
-  const reviewLayers = settings?.reviewLayers ?? 1
-  const visibleReviewRoles = useMemo(
-    () => (['review_1', 'review_2', 'review_3'] as AgentRole[]).slice(0, reviewLayers),
-    [reviewLayers],
-  )
+  const toggleSkill = (path: string) =>
+    setSelectedSkills((prev) => prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path])
 
-  // Final ordered list of "logical" cards
-  // fixer = single card, maps to fixing_1 TOML role
-  const visibleCards: Array<{ key: string; tomlRole: 'default' | AgentRole }> = [
-    { key: 'dev',    tomlRole: 'dev' },
-    ...visibleReviewRoles.map((r) => ({ key: r, tomlRole: r as AgentRole })),
-    { key: 'fixer',  tomlRole: FIXER_TOML_ROLE },
-    { key: 'verify', tomlRole: 'verify' },
-  ]
-
-  const startEdit = (role: 'default' | AgentRole, field: keyof AgentRoleConfig, current: string) => {
-    setEditing({ role, field })
-    setDraft(current)
+  const handleSave = () => {
+    if (!name.trim()) return
+    onSave({
+      name: name.trim(),
+      role: role as AgentDefinitionUI['role'],
+      prompt: prompt.trim() || null,
+      command: command.trim() || null,
+      skills: selectedSkills,
+    })
   }
-
-  const commitEdit = async () => {
-    if (!editing) return
-    const value = draft.trim() || undefined
-    const result = await update(editing.role, editing.field, value)
-    if (result?.ok) { setSaved(true); setTimeout(() => setSaved(false), 2000) }
-    setEditing(null)
-  }
-
-  const cancelEdit = () => { setEditing(null); setDraft('') }
-
-  const isEditingCell = (role: 'default' | AgentRole, field: keyof AgentRoleConfig) =>
-    editing?.role === role && editing?.field === field
-
-  const defaults = agents?.defaults ?? {}
-  const roles    = agents?.roles    ?? {}
 
   return (
-    <div className="view view-agents">
-      <Topbar
-        title="Agents"
-        subtitle={`${visibleCards.length} roles · ${reviewLayers} reviewer${reviewLayers > 1 ? 's' : ''} · configure model and backend per role`}
-        actions={saved && <Pill tone="success"><Icon name="check" size={11} /> Saved</Pill>}
-      />
-      <div className="settings-stack">
-
-        {/* ── Default (inherited by all) ───────────────────── */}
-        <section className="settings-block">
-          <div className="settings-head">
-            <h3>Default</h3>
-            <p>Inherited by all roles unless overridden</p>
-          </div>
-          <div className="settings-body">
-            <AgentFieldEditable
-              label="Backend"
-              value={defaults.backend ?? ''}
-              placeholder="opencode · codex · custom"
-              isEditing={isEditingCell('default', 'backend')}
-              draft={draft} setDraft={setDraft}
-              onEdit={() => startEdit('default', 'backend', defaults.backend ?? '')}
-              onCommit={commitEdit} onCancel={cancelEdit} saving={saving}
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal-panel" onClick={(e) => e.stopPropagation()} style={{ width: 480, maxHeight: '80vh', overflowY: 'auto' }}>
+        <div className="modal-header">
+          <h3>{agent ? 'Edit agent' : 'New agent'}</h3>
+          <button className="btn" onClick={onClose}><Icon name="close" size={13} /></button>
+        </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: '16px 0' }}>
+          <label className="field-row">
+            <span className="field-label">Name</span>
+            <input
+              className="field-value"
+              value={name}
+              placeholder="e.g. senior-reviewer"
+              style={{ flex: 1, border: '1px solid var(--line-2)', borderRadius: 5, padding: '3px 8px', background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 12, outline: 'none' }}
+              onChange={(e) => setName(e.target.value)}
+              autoFocus
             />
-            <AgentFieldEditable
-              label="Model"
-              value={defaults.model ?? ''}
-              placeholder="e.g. openai/gpt-4o"
-              isEditing={isEditingCell('default', 'model')}
-              draft={draft} setDraft={setDraft}
-              onEdit={() => startEdit('default', 'model', defaults.model ?? '')}
-              onCommit={commitEdit} onCancel={cancelEdit} saving={saving} mono
+          </label>
+          <label className="field-row">
+            <span className="field-label">Role</span>
+            <select
+              value={role}
+              style={{ flex: 1, border: '1px solid var(--line-2)', borderRadius: 5, padding: '3px 8px', background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 12 }}
+              onChange={(e) => setRole(e.target.value)}
+            >
+              {ALL_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </label>
+          <label className="field-row" style={{ alignItems: 'flex-start' }}>
+            <span className="field-label" style={{ paddingTop: 4 }}>System prompt</span>
+            <textarea
+              value={prompt}
+              rows={4}
+              placeholder="Optional prefix injected before every task prompt"
+              style={{ flex: 1, border: '1px solid var(--line-2)', borderRadius: 5, padding: '6px 8px', background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 12, resize: 'vertical', outline: 'none', fontFamily: 'inherit' }}
+              onChange={(e) => setPrompt(e.target.value)}
             />
-            <AgentFieldEditable
-              label="Command"
-              value={defaults.command ?? ''}
-              placeholder="Leave blank to use backend default"
-              isEditing={isEditingCell('default', 'command')}
-              draft={draft} setDraft={setDraft}
-              onEdit={() => startEdit('default', 'command', defaults.command ?? '')}
-              onCommit={commitEdit} onCancel={cancelEdit} saving={saving} mono
+          </label>
+          <label className="field-row">
+            <span className="field-label">Command</span>
+            <input
+              className="field-value mono"
+              value={command}
+              placeholder="Custom shell command (optional)"
+              style={{ flex: 1, border: '1px solid var(--line-2)', borderRadius: 5, padding: '3px 8px', background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 12, fontFamily: 'var(--font-mono)', outline: 'none' }}
+              onChange={(e) => setCommand(e.target.value)}
             />
-          </div>
-        </section>
-
-        {/* ── Per-role cards ─────────────────────────────── */}
-        <div className="agents-grid" style={{ paddingTop: 4 }}>
-          {visibleCards.map(({ key, tomlRole }) => {
-            const meta = ROLE_META[key] ?? { label: key, avatar: key[0].toUpperCase(), color: 'oklch(60% 0.1 250)' }
-            const cfg  = roles[tomlRole as AgentRole] ?? {}
-            const effectiveModel   = cfg.model   ?? defaults.model   ?? ''
-            const effectiveBackend = cfg.backend  ?? defaults.backend ?? ''
-            const busy = simAgents.find((a) => a.role?.toLowerCase().includes(key.split('_')[0]))?.busy ?? false
-
-            // Fixer shows which TOML roles it applies to
-            const fixerHint = key === 'fixer' ? 'fixing_1 · fixing_2 · fixing_3' : tomlRole
-
-            return (
-              <div key={key} className="agent-card" style={{ border: '1px solid var(--line-1)', padding: '16px', borderRadius: 10 }}>
-                <div className="agent-card-head">
-                  <div style={{
-                    width: 38, height: 38, borderRadius: '50%',
-                    background: meta.color,
-                    display: 'flex', alignItems: 'center', justifyContent: 'center',
-                    color: 'white', fontWeight: 700, fontSize: 16, flexShrink: 0,
-                  }}>
-                    {meta.avatar}
-                  </div>
-                  <div className="agent-card-titles">
-                    <div className="agent-card-name">{meta.label}</div>
-                    <div className="agent-card-role" style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, opacity: 0.55 }}>{fixerHint}</div>
-                  </div>
-                  <div className={`agent-status ${busy ? 'busy' : 'idle'}`}>
-                    <span className="agent-status-dot" />
-                    {busy ? 'Working' : 'Idle'}
-                  </div>
-                </div>
-
-                <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <AgentInlineField
-                    label="Model"
-                    value={cfg.model ?? ''}
-                    placeholder={effectiveModel ? `${effectiveModel} (inherited)` : 'same as default'}
-                    isEditing={isEditingCell(tomlRole as AgentRole, 'model')}
-                    draft={draft} setDraft={setDraft}
-                    onEdit={() => startEdit(tomlRole as AgentRole, 'model', cfg.model ?? '')}
-                    onCommit={commitEdit} onCancel={cancelEdit} saving={saving}
-                  />
-                  <AgentInlineField
-                    label="Backend"
-                    value={cfg.backend ?? ''}
-                    placeholder={effectiveBackend ? `${effectiveBackend} (inherited)` : 'same as default'}
-                    isEditing={isEditingCell(tomlRole as AgentRole, 'backend')}
-                    draft={draft} setDraft={setDraft}
-                    onEdit={() => startEdit(tomlRole as AgentRole, 'backend', cfg.backend ?? '')}
-                    onCommit={commitEdit} onCancel={cancelEdit} saving={saving}
-                  />
-                  <AgentInlineField
-                    label="Command"
-                    value={cfg.command ?? ''}
-                    placeholder="override command (optional)"
-                    isEditing={isEditingCell(tomlRole as AgentRole, 'command')}
-                    draft={draft} setDraft={setDraft}
-                    onEdit={() => startEdit(tomlRole as AgentRole, 'command', cfg.command ?? '')}
-                    onCommit={commitEdit} onCancel={cancelEdit} saving={saving} mono
-                  />
-                </div>
+          </label>
+          {skills.length > 0 && (
+            <div>
+              <div className="field-label" style={{ marginBottom: 6 }}>Skills</div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {skills.map((s) => {
+                  const active = selectedSkills.includes(s.path)
+                  return (
+                    <button
+                      key={s.path}
+                      onClick={() => toggleSkill(s.path)}
+                      style={{
+                        padding: '3px 10px', borderRadius: 999, fontSize: 11,
+                        border: `1px solid ${active ? 'var(--accent)' : 'var(--line-2)'}`,
+                        background: active ? 'color-mix(in oklch, var(--accent) 15%, transparent)' : 'transparent',
+                        color: active ? 'var(--accent)' : 'var(--text-2)',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {s.name}
+                    </button>
+                  )
+                })}
               </div>
-            )
-          })}
+            </div>
+          )}
+        </div>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', paddingTop: 8, borderTop: '1px solid var(--line-1)' }}>
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn btn-primary" onClick={handleSave} disabled={!name.trim()}>
+            {agent ? 'Save changes' : 'Create agent'}
+          </button>
         </div>
       </div>
     </div>
   )
 }
 
+export const AgentsView = ({
+  agents: _simAgents,
+  issues: _issues,
+  projectId,
+}: {
+  agents: SimAgent[]
+  issues: IssueUI[]
+  projectId: string | null
+}) => {
+  const { agents, loading, create, update, remove } = useAgentStore(projectId)
+  const skills = useSkills()
+  const [editing, setEditing] = useState<AgentDefinitionUI | null | 'new'>(null)
+  const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
+
+  const handleSave = useCallback(async (input: AgentDefinitionInput) => {
+    if (editing === 'new') {
+      await create(input)
+    } else if (editing) {
+      await update(editing.id, input)
+    }
+    setEditing(null)
+  }, [editing, create, update])
+
+  const handleDelete = useCallback(async (id: number) => {
+    await remove(id)
+    setConfirmDelete(null)
+  }, [remove])
+
+  return (
+    <div className="view view-agents">
+      <Topbar
+        title="Agents"
+        subtitle={`${agents.length} agent${agents.length !== 1 ? 's' : ''} · SQLite-backed CRUD`}
+        actions={
+          <button className="btn btn-primary" style={{ fontSize: 11, padding: '4px 12px' }} onClick={() => setEditing('new')}>
+            + New agent
+          </button>
+        }
+      />
+
+      {loading && <div className="muted-text" style={{ padding: 24 }}>Loading…</div>}
+
+      {!loading && agents.length === 0 && (
+        <div className="muted-text" style={{ padding: 32, textAlign: 'center' }}>
+          No agents yet — create one to assign custom commands, prompts, and skills.
+        </div>
+      )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12, padding: '16px 20px' }}>
+        {agents.map((agent) => {
+          const color = ROLE_COLORS[agent.role] ?? 'oklch(60% 0.1 250)'
+          return (
+            <div key={agent.id} className="agent-card" style={{ border: '1px solid var(--line-1)', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <div style={{ width: 36, height: 36, borderRadius: '50%', background: color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 700, fontSize: 15, flexShrink: 0 }}>
+                  {agent.name[0].toUpperCase()}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 600, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{agent.name}</div>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, opacity: 0.55 }}>{agent.role}</div>
+                </div>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button className="btn" style={{ padding: '2px 7px', fontSize: 11 }} onClick={() => setEditing(agent)}>Edit</button>
+                  <button className="btn" style={{ padding: '2px 7px', fontSize: 11, color: 'var(--red)' }} onClick={() => setConfirmDelete(agent.id)}>Del</button>
+                </div>
+              </div>
+              {agent.command && <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, opacity: 0.6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>⌥ {agent.command}</div>}
+              {agent.skills.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  {agent.skills.map((s) => <Pill key={s} tone="neutral" style={{ fontSize: 10 }}>{s.split('/').pop()}</Pill>)}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+
+      {(editing === 'new' || editing) && (
+        <AgentModal
+          agent={editing === 'new' ? undefined : editing}
+          skills={skills}
+          onSave={handleSave}
+          onClose={() => setEditing(null)}
+        />
+      )}
+
+      {confirmDelete !== null && (
+        <div className="modal-overlay" onClick={() => setConfirmDelete(null)}>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()} style={{ width: 320 }}>
+            <h3 style={{ marginBottom: 12 }}>Delete agent?</h3>
+            <p style={{ marginBottom: 20, opacity: 0.7, fontSize: 13 }}>This cannot be undone.</p>
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+              <button className="btn" onClick={() => setConfirmDelete(null)}>Cancel</button>
+              <button className="btn" style={{ color: 'var(--red)' }} onClick={() => handleDelete(confirmDelete)}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── Shared editable field components ─────────────────────────────
+
+// ── Shared editable field components ─────────────────────────────
+
 
 interface FieldEditProps {
   label: string
