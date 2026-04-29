@@ -1,5 +1,5 @@
 import type { AgentRole, IssueRef, PipelineStage } from "../types.js";
-import { selfFixingLevel } from "../pipeline/state-machine.js";
+import { selfFixLevel } from "../pipeline/state-machine.js";
 
 export function buildPrompt(
   role: AgentRole,
@@ -20,7 +20,37 @@ export function buildPrompt(
     extraContext ?? null
   ].filter(Boolean);
 
-  if (role === "dev") {
+  if (role === "brainstormer") {
+    return [
+      ...common,
+      "Produce a brainstorm document covering problem space, possible approaches, and open questions.",
+      "Write your output to docs/brainstorm.md and commit the file.",
+      'If blocked, use: ```signal\n{"type":"BLOCKED","summary":"..."}\n```',
+      'Otherwise use: ```signal\n{"type":"BRAINSTORM_COMPLETE","summary":"..."}\n```'
+    ].join("\n");
+  }
+
+  if (role === "designer") {
+    return [
+      ...common,
+      "Produce a design document defining architecture, key interfaces, and data flow.",
+      "Write your output to docs/design.md and commit the file.",
+      'If blocked, use: ```signal\n{"type":"BLOCKED","summary":"..."}\n```',
+      'Otherwise use: ```signal\n{"type":"DESIGN_COMPLETE","summary":"..."}\n```'
+    ].join("\n");
+  }
+
+  if (role === "planner") {
+    return [
+      ...common,
+      "Produce a step-by-step implementation plan with file-level tasks.",
+      "Write your output to docs/plan.md and commit the file.",
+      'If blocked, use: ```signal\n{"type":"BLOCKED","summary":"..."}\n```',
+      'Otherwise use: ```signal\n{"type":"PLAN_COMPLETE","summary":"..."}\n```'
+    ].join("\n");
+  }
+
+  if (role === "developer") {
     return [
       ...common,
       "First inspect the repository with the minimum commands needed to decide whether implementation can start.",
@@ -33,7 +63,7 @@ export function buildPrompt(
     ].join("\n");
   }
 
-  if (selfFixingLevel(stage) !== null) {
+  if (selfFixLevel(stage) !== null) {
     return [
       ...common,
       "The fix agent was unable to resolve the issues you identified during code review after multiple attempts.",
@@ -45,7 +75,7 @@ export function buildPrompt(
     ].join("\n");
   }
 
-  if (role === "review") {
+  if (role === "reviewer") {
     return [
       ...common,
       "Perform a concise code review and decide whether the implementation is approved or needs changes.",
@@ -54,7 +84,7 @@ export function buildPrompt(
     ].join("\n");
   }
 
-  if (role === "fix") {
+  if (role === "fixer") {
     return [
       ...common,
       "Apply the received review feedback and make the minimum necessary changes.",

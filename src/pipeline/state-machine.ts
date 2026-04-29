@@ -11,22 +11,25 @@ export function reviewLevel(stage: PipelineStage): number | null {
   return m ? parseInt(m[1], 10) : null;
 }
 
-export function fixingLevel(stage: PipelineStage): number | null {
-  const m = (stage as string).match(/^fixing_(\d+)$/);
+export function fixLevel(stage: PipelineStage): number | null {
+  const m = (stage as string).match(/^fix_(\d+)$/);
   return m ? parseInt(m[1], 10) : null;
 }
 
-export function selfFixingLevel(stage: PipelineStage): number | null {
-  const m = (stage as string).match(/^self_fixing_(\d+)$/);
+export function selfFixLevel(stage: PipelineStage): number | null {
+  const m = (stage as string).match(/^self_fix_(\d+)$/);
   return m ? parseInt(m[1], 10) : null;
 }
 
 export function roleForStage(stage: PipelineStage): AgentRole | null {
-  if (stage === "in_dev") return "dev";
-  if (stage === "verifying") return "verify";
-  if (reviewLevel(stage) !== null) return "review";
-  if (fixingLevel(stage) !== null) return "fix";
-  if (selfFixingLevel(stage) !== null) return "review";
+  if (stage === "brainstorm") return "brainstormer";
+  if (stage === "design") return "designer";
+  if (stage === "plan") return "planner";
+  if (stage === "dev") return "developer";
+  if (stage === "verify") return "verifier";
+  if (reviewLevel(stage) !== null) return "reviewer";
+  if (fixLevel(stage) !== null) return "fixer";
+  if (selfFixLevel(stage) !== null) return "reviewer";
   return null;
 }
 
@@ -41,40 +44,44 @@ export function transition(
     return { nextStage: "blocked", nextRole: null, summaryStatus: "blocked" };
   }
 
+  if (stage === "brainstorm") return { nextStage: "design",  nextRole: "designer",     summaryStatus: "progress" };
+  if (stage === "design")     return { nextStage: "plan",    nextRole: "planner",      summaryStatus: "progress" };
+  if (stage === "plan")       return { nextStage: "dev",     nextRole: "developer",    summaryStatus: "progress" };
+
   const rl = reviewLevel(stage);
   if (rl !== null) {
     if (signal.outcome === "needs_changes") {
       return fixingLoopCount >= maxReviewFixLoops
-        ? { nextStage: `self_fixing_${rl}` as PipelineStage, nextRole: "review", summaryStatus: "progress" }
-        : { nextStage: `fixing_${rl}` as PipelineStage, nextRole: "fix", summaryStatus: "progress" };
+        ? { nextStage: `self_fix_${rl}` as PipelineStage, nextRole: "reviewer", summaryStatus: "progress" }
+        : { nextStage: `fix_${rl}` as PipelineStage,      nextRole: "fixer",    summaryStatus: "progress" };
     }
     if (signal.outcome !== "approved") {
       throw new Error(`review_${rl} received unexpected outcome: ${signal.outcome ?? "(none)"}`);
     }
     return rl < reviewLayers
-      ? { nextStage: `review_${rl + 1}` as PipelineStage, nextRole: "review", summaryStatus: "progress" }
+      ? { nextStage: `review_${rl + 1}` as PipelineStage, nextRole: "reviewer", summaryStatus: "progress" }
       : { nextStage: "done", nextRole: null, summaryStatus: "completed" };
   }
 
-  const fl = fixingLevel(stage);
+  const fl = fixLevel(stage);
   if (fl !== null) {
-    return { nextStage: `review_${fl}` as PipelineStage, nextRole: "review", summaryStatus: "progress" };
+    return { nextStage: `review_${fl}` as PipelineStage, nextRole: "reviewer", summaryStatus: "progress" };
   }
 
-  const sfl = selfFixingLevel(stage);
+  const sfl = selfFixLevel(stage);
   if (sfl !== null) {
     return sfl < reviewLayers
-      ? { nextStage: `review_${sfl + 1}` as PipelineStage, nextRole: "review", summaryStatus: "progress" }
+      ? { nextStage: `review_${sfl + 1}` as PipelineStage, nextRole: "reviewer", summaryStatus: "progress" }
       : { nextStage: "done", nextRole: null, summaryStatus: "completed" };
   }
 
   switch (stage) {
-    case "in_dev":
-      return { nextStage: "review_1", nextRole: "review", summaryStatus: "progress" };
-    case "verifying":
+    case "dev":
+      return { nextStage: "review_1", nextRole: "reviewer", summaryStatus: "progress" };
+    case "verify":
       return signal.outcome === "pass"
-        ? { nextStage: "done", nextRole: null, summaryStatus: "completed" }
-        : { nextStage: "fixing_1", nextRole: "fix", summaryStatus: "progress" };
+        ? { nextStage: "done",  nextRole: null,     summaryStatus: "completed" }
+        : { nextStage: "fix_1", nextRole: "fixer",  summaryStatus: "progress" };
     default:
       throw new Error(`unsupported transition from ${stage}`);
   }

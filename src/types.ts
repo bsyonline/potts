@@ -2,17 +2,30 @@ type ReviewLevel = 1 | 2 | 3;
 
 export type PipelineStage =
   | "todo"
-  | "in_dev"
+  | "brainstorm"
+  | "design"
+  | "plan"
+  | "dev"
   | `review_${ReviewLevel}`
-  | `fixing_${ReviewLevel}`
-  | `self_fixing_${ReviewLevel}`
-  | "verifying"
+  | `fix_${ReviewLevel}`
+  | `self_fix_${ReviewLevel}`
+  | "verify"
   | "blocked"
   | "done";
 
-export type AgentRole = "dev" | "review" | "fix" | "verify";
+export type AgentRole =
+  | "developer"
+  | "reviewer"
+  | "fixer"
+  | "verifier"
+  | "brainstormer"
+  | "designer"
+  | "planner";
 
 export type AgentSignalType =
+  | "BRAINSTORM_COMPLETE"
+  | "DESIGN_COMPLETE"
+  | "PLAN_COMPLETE"
   | "DEV_COMPLETE"
   | "REVIEW_COMPLETE"
   | "FIX_REVIEW_COMPLETE"
