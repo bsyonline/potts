@@ -24,18 +24,12 @@ interface TomlConfig {
     agent_timeout_ms?: number;
     agent_idle_timeout_ms?: number;
     max_retries?: number;
-    review_layers?: number;
     max_review_fix_loops?: number;
   };
   agent?: AgentRoleConfig & {
     dev?: AgentRoleConfig;
-    review_1?: AgentRoleConfig;
-    review_2?: AgentRoleConfig;
-    review_3?: AgentRoleConfig;
-    fixing_1?: AgentRoleConfig;
-    fixing_2?: AgentRoleConfig;
-    fixing_3?: AgentRoleConfig;
-    verify?: AgentRoleConfig;
+    review?: AgentRoleConfig;
+    fix?: AgentRoleConfig;
   };
   // Multi-project format
   projects?: Array<{
@@ -58,18 +52,12 @@ interface TomlConfig {
       agent_timeout_ms?: number;
       agent_idle_timeout_ms?: number;
       max_retries?: number;
-      review_layers?: number;
       max_review_fix_loops?: number;
     };
     agent?: AgentRoleConfig & {
       dev?: AgentRoleConfig;
-      review_1?: AgentRoleConfig;
-      review_2?: AgentRoleConfig;
-      review_3?: AgentRoleConfig;
-      fixing_1?: AgentRoleConfig;
-      fixing_2?: AgentRoleConfig;
-      fixing_3?: AgentRoleConfig;
-      verify?: AgentRoleConfig;
+      review?: AgentRoleConfig;
+      fix?: AgentRoleConfig;
     };
   }>;
 }
@@ -109,12 +97,10 @@ export interface AppConfig {
   agentMaxRetries: number;
   coordinatorDbPath: string;
   workspacePath: string;
-  reviewLayers: number;
   maxReviewFixLoops: number;
   devCommand: string;
-  reviewCommands: [string, string, string];
-  fixCommands: [string, string, string];
-  verifyCommand: string;
+  reviewCommand: string;
+  fixCommand: string;
 }
 
 function buildAppConfig(
@@ -136,20 +122,10 @@ function buildAppConfig(
     agentMaxRetries: coordinator.max_retries ?? 3,
     coordinatorDbPath: coordinator.db_path ?? ".potts/coordinator.sqlite",
     workspacePath: coordinator.workspace,
-    reviewLayers: Math.min(3, Math.max(1, coordinator.review_layers ?? 1)),
     maxReviewFixLoops: Math.max(1, coordinator.max_review_fix_loops ?? 3),
     devCommand: buildCommand(g.dev ?? {}, g),
-    reviewCommands: [
-      buildCommand(g.review_1 ?? {}, g),
-      buildCommand(g.review_2 ?? {}, g),
-      buildCommand(g.review_3 ?? {}, g)
-    ],
-    fixCommands: [
-      buildCommand(g.fixing_1 ?? {}, g),
-      buildCommand(g.fixing_2 ?? {}, g),
-      buildCommand(g.fixing_3 ?? {}, g)
-    ],
-    verifyCommand: buildCommand(g.verify ?? {}, g)
+    reviewCommand: buildCommand(g.review ?? {}, g),
+    fixCommand: buildCommand(g.fix ?? {}, g)
   };
 }
 
@@ -179,7 +155,7 @@ export function loadAllProjects(configPath = "potts.toml"): ProjectConfig[] {
       // Merge global [agent] defaults with per-project [projects.agent] overrides (2-level deep)
       const projAgent = proj.agent as Record<string, unknown> | undefined;
       const merged: Record<string, unknown> = { ...globalAgent, ...(projAgent ?? {}) };
-      for (const roleKey of ['dev','review_1','review_2','review_3','fixing_1','fixing_2','fixing_3','verify']) {
+      for (const roleKey of ['dev', 'review', 'fix']) {
         const g = globalAgent[roleKey] as Record<string, unknown> | undefined;
         const p = projAgent?.[roleKey] as Record<string, unknown> | undefined;
         if (g || p) merged[roleKey] = { ...(g ?? {}), ...(p ?? {}) };
