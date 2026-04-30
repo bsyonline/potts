@@ -8,13 +8,14 @@ import {
   buildBlockedFailureSummary,
   buildRetrySummary,
   buildStageSummary,
+  findAllReviewSummaries,
   findLatestReviewSummary,
   listIssueComments
 } from "./github/comments.js";
 import { findActiveIssue, listOpenIssues, pickNextTodoIssue, setPipelineStage } from "./github/issues.js";
 import { ensurePullRequest, findMergedPullRequest, findOpenPullRequest, mergePullRequest } from "./github/pulls.js";
 import { readPipelineStage } from "./github/labels.js";
-import { fixLevel, reviewLevel, roleForStage, selfFixLevel, transition } from "./pipeline/state-machine.js";
+import { roleForStage, transition } from "./pipeline/state-machine.js";
 import { runAgent } from "./runner/agent-runner.js";
 import { buildPrompt } from "./runner/prompts.js";
 import { parseSignal } from "./signals/parser.js";
@@ -23,13 +24,7 @@ import { TaskStore } from "./storage/task-store.js";
 import type { AgentStore } from "./storage/agent-store.js";
 
 function isFixingStage(stage: PipelineStage): boolean {
-  return fixLevel(stage) !== null || selfFixLevel(stage) !== null;
-}
-
-function pairedFixingStage(stage: PipelineStage): PipelineStage | null {
-  const rl = reviewLevel(stage);
-  if (rl !== null) return `fix_${rl}` as PipelineStage;
-  return null;
+  return stage === "fix";
 }
 
 export class Coordinator {
@@ -133,13 +128,20 @@ export class Coordinator {
       // Non-fatal: if the check fails, continue with normal processing
     }
 
-    // Build extra context: PR link + review summary for fix and self_fix stages
+    // Build extra context: PR link + review/fix history for relevant stages
+    let comments: string[] = [];
     let extraContext: string | undefined;
     const pr = await findOpenPullRequest(client, this.config, branch);
     extraContext = pr ? `Working branch: ${branch}\nPull request: ${pr.url}` : `Working branch: ${branch}`;
 
-    if (role === "fixer" || selfFixLevel(stage) !== null) {
-      const comments = await listIssueComments(client, this.config, activeIssue);
+    const devRetryCount = this.taskStore.completedDevRetries(activeIssue.number);
+
+    // Load comments for stages that need review history
+    if (role === "fixer" || (stage === "dev" && devRetryCount > 0)) {
+      comments = await listIssueComments(client, this.config, activeIssue);
+    }
+
+    if (role === "fixer") {
       const latestReviewSummary = findLatestReviewSummary(comments);
       if (latestReviewSummary) {
         extraContext = [extraContext, "", `Latest review summary:\n${latestReviewSummary}`]
@@ -148,10 +150,18 @@ export class Coordinator {
       }
     }
 
-    // For review stages, pre-compute how many fix loops have already completed
-    const fixStage = pairedFixingStage(stage);
-    const fixingLoopCount = fixStage
-      ? this.taskStore.completedFixLoops(activeIssue.number, fixStage)
+    if (stage === "dev" && devRetryCount > 0 && comments.length > 0) {
+      const allReviews = findAllReviewSummaries(comments);
+      if (allReviews.length > 0) {
+        extraContext = [extraContext, `Review history:\n${allReviews.join("\n---\n")}`]
+          .filter(Boolean)
+          .join("\n\n");
+      }
+    }
+
+    // Count fix loops completed for this issue (used by transition() for review stage)
+    const fixingLoopCount = stage === "review"
+      ? this.taskStore.completedFixLoops(activeIssue.number, "fix")
       : 0;
 
     const attempt = this.taskStore.nextAttempt(activeIssue.number, stage, role);
@@ -183,12 +193,12 @@ export class Coordinator {
         const next = transition(
           stage,
           signal,
-          this.config.reviewLayers,
           fixingLoopCount,
+          devRetryCount,
           this.config.maxReviewFixLoops
         );
 
-        if (next.nextStage === "done" && (signal.outcome === "approved" || selfFixLevel(stage) !== null)) {
+        if (next.nextStage === "done" && signal.outcome === "approved") {
           const prRef = await ensurePullRequest(client, this.config, activeIssue, branch);
           await mergePullRequest(client, this.config, prRef.number);
           checkoutBaseBranch(this.config);
@@ -215,49 +225,41 @@ export class Coordinator {
       const errorSummary = error instanceof Error ? error.message : String(error);
       this.taskStore.markFailed(task.id, errorSummary);
 
-      if (stage === "verify" && /not mergeable/i.test(errorSummary)) {
-        signal = {
-          type: "VERIFY_COMPLETE" as const,
-          outcome: "fail" as const,
-          summary: `PR merge failed because it is not mergeable. Resolve branch conflicts and re-run verification. ${errorSummary}`
-        };
-      } else {
-        if (attempt < this.config.agentMaxRetries) {
-          await addIssueComment(
-            client,
-            this.config,
-            activeIssue,
-            buildRetrySummary(role, stage, attempt, this.config.agentMaxRetries, errorSummary)
-          );
-          console.log("runActiveIssue: retry scheduled", {
-            issueNumber: activeIssue.number,
-            stage,
-            role,
-            attempts: attempt,
-            maxRetries: this.config.agentMaxRetries
-          });
-          return;
-        }
-
-        signal = {
-          type: "FAILED" as const,
-          summary: `Stage failed after ${attempt} attempts. ${errorSummary}`
-        };
-        this.taskStore.markBlockedFromFailure(task.id, stage, errorSummary);
+      if (attempt < this.config.agentMaxRetries) {
         await addIssueComment(
           client,
           this.config,
           activeIssue,
-          buildBlockedFailureSummary(role, stage, attempt, this.config.agentMaxRetries, errorSummary)
+          buildRetrySummary(role, stage, attempt, this.config.agentMaxRetries, errorSummary)
         );
+        console.log("runActiveIssue: retry scheduled", {
+          issueNumber: activeIssue.number,
+          stage,
+          role,
+          attempts: attempt,
+          maxRetries: this.config.agentMaxRetries
+        });
+        return;
       }
+
+      signal = {
+        type: "FAILED" as const,
+        summary: `Stage failed after ${attempt} attempts. ${errorSummary}`
+      };
+      this.taskStore.markBlockedFromFailure(task.id, stage, errorSummary);
+      await addIssueComment(
+        client,
+        this.config,
+        activeIssue,
+        buildBlockedFailureSummary(role, stage, attempt, this.config.agentMaxRetries, errorSummary)
+      );
     }
 
     const next = transition(
       stage,
       signal,
-      this.config.reviewLayers,
       fixingLoopCount,
+      devRetryCount,
       this.config.maxReviewFixLoops
     );
 
