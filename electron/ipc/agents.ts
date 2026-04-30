@@ -3,7 +3,8 @@ import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
 import { parse } from 'smol-toml'
 import { IPC, AGENT_ROLES } from './ipc-types.js'
-import type { AgentsConfig, AgentRoleConfig, AgentRole, AgentDefinitionInput } from './ipc-types.js'
+import type { AgentsConfig, AgentRoleConfig, AgentRoleDeprecated, AgentDefinitionInput } from './ipc-types.js'
+import type { PipelineStage } from '../../src/types.js'
 import type { CoordinatorManager } from '../../src/coordinator-manager.js'
 
 const CONFIG_PATH = resolve(process.cwd(), 'potts.toml')
@@ -18,7 +19,7 @@ function parseAgentsConfig(raw: string): AgentsConfig {
     model:   a.model   as string | undefined,
     command: a.command as string | undefined,
   }
-  const roles: Partial<Record<AgentRole, AgentRoleConfig>> = {}
+  const roles: Partial<Record<AgentRoleDeprecated, AgentRoleConfig>> = {}
   for (const role of AGENT_ROLES) {
     const r = (a[role] ?? {}) as Record<string, unknown>
     roles[role] = {
@@ -114,7 +115,7 @@ export function registerAgentsHandler(manager: CoordinatorManager): void {
 
   ipcMain.handle(
     IPC.UPDATE_AGENTS,
-    (_, { role, key, value }: { role: 'default' | AgentRole; key: keyof AgentRoleConfig; value: string | undefined }): { ok: boolean; error?: string } => {
+    (_, { role, key, value }: { role: 'default' | AgentRoleDeprecated; key: keyof AgentRoleConfig; value: string | undefined }): { ok: boolean; error?: string } => {
       const ALLOWED: Set<keyof AgentRoleConfig> = new Set(['backend', 'model', 'command'])
       if (!ALLOWED.has(key)) return { ok: false, error: `Key "${key}" is not editable` }
       try {
@@ -139,13 +140,13 @@ export function registerAgentsHandler(manager: CoordinatorManager): void {
   ipcMain.handle(IPC.CREATE_AGENT, (_, projectId: string, input: AgentDefinitionInput) => {
     const store = manager.getAgentStore(projectId)
     if (!store) throw new Error(`Project ${projectId} not found`)
-    return store.createAgent(input as any)
+    return store.createAgent(input)
   })
 
   ipcMain.handle(IPC.UPDATE_AGENT, (_, projectId: string, id: number, patch: Partial<AgentDefinitionInput>) => {
     const store = manager.getAgentStore(projectId)
     if (!store) throw new Error(`Project ${projectId} not found`)
-    return store.updateAgent(id, patch as any)
+    return store.updateAgent(id, patch)
   })
 
   ipcMain.handle(IPC.DELETE_AGENT, (_, projectId: string, id: number) => {
@@ -160,26 +161,26 @@ export function registerAgentsHandler(manager: CoordinatorManager): void {
     return manager.getAgentStore(projectId)?.getPipelineConfig() ?? []
   })
 
-  ipcMain.handle(IPC.SET_PIPELINE_CONFIG, (_, projectId: string, stage: string, agentId: number | null, enabled = true) => {
+  ipcMain.handle(IPC.SET_PIPELINE_CONFIG, (_, projectId: string, stage: PipelineStage, agentId: number | null, enabled = true) => {
     const store = manager.getAgentStore(projectId)
     if (!store) throw new Error(`Project ${projectId} not found`)
-    store.setPipelineConfig(stage as any, agentId, enabled)
+    store.setPipelineConfig(stage, agentId, enabled)
     return { ok: true }
   })
 
   // ── Issue-level overrides ────────────────────────────────────────
 
-  ipcMain.handle(IPC.SET_ISSUE_AGENT, (_, projectId: string, issueNumber: number, stage: string, agentId: number) => {
+  ipcMain.handle(IPC.SET_ISSUE_AGENT, (_, projectId: string, issueNumber: number, stage: PipelineStage, agentId: number) => {
     const store = manager.getAgentStore(projectId)
     if (!store) throw new Error(`Project ${projectId} not found`)
-    store.setIssueAgentOverride(issueNumber, stage as any, agentId)
+    store.setIssueAgentOverride(issueNumber, stage, agentId)
     return { ok: true }
   })
 
-  ipcMain.handle(IPC.DELETE_ISSUE_AGENT, (_, projectId: string, issueNumber: number, stage: string) => {
+  ipcMain.handle(IPC.DELETE_ISSUE_AGENT, (_, projectId: string, issueNumber: number, stage: PipelineStage) => {
     const store = manager.getAgentStore(projectId)
     if (!store) throw new Error(`Project ${projectId} not found`)
-    return store.deleteIssueAgentOverride(issueNumber, stage as any)
+    return store.deleteIssueAgentOverride(issueNumber, stage)
   })
 
   // ── Skills ───────────────────────────────────────────────────────

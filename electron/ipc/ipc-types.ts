@@ -1,6 +1,11 @@
 // Shared IPC channel names and TypeScript types for main ↔ renderer communication.
 // Imported by both electron/main.ts and electron/preload.ts (and via window.potts in renderer).
 
+import type { AgentRole, PipelineStage } from '../../src/types.js'
+
+// Re-export types from backend so they're available to renderer and IPC handlers
+export type { AgentRole, PipelineStage }
+
 export const IPC = {
   // Request/response (ipcMain.handle / ipcRenderer.invoke)
   GET_PROJECTS:      'potts:get-projects',
@@ -151,8 +156,8 @@ export interface AddProjectInput {
 
 /** @deprecated — kept for backward-compat with TOML-based agent config */
 export const AGENT_ROLES = ['dev', 'review_1', 'review_2', 'review_3', 'fixing_1', 'fixing_2', 'fixing_3', 'verify'] as const
-/** @deprecated */
-export type AgentRole = typeof AGENT_ROLES[number]
+/** @deprecated — use AgentRole from src/types instead */
+export type AgentRoleDeprecated = typeof AGENT_ROLES[number]
 
 /** @deprecated */
 export interface AgentRoleConfig {
@@ -164,7 +169,7 @@ export interface AgentRoleConfig {
 /** @deprecated */
 export interface AgentsConfig {
   defaults: AgentRoleConfig
-  roles: Partial<Record<AgentRole, AgentRoleConfig>>
+  roles: Partial<Record<AgentRoleDeprecated, AgentRoleConfig>>
 }
 
 // ─── New agent types ─────────────────────────────────────────────
@@ -172,7 +177,7 @@ export interface AgentsConfig {
 export interface AgentDefinitionUI {
   id: number
   name: string
-  role: string
+  role: AgentRole
   prompt: string | null
   backend: 'claude' | 'codex' | 'opencode'
   model: string | null
