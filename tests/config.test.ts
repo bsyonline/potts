@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it, afterEach } from "vitest";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, BACKENDS } from "../src/config.js";
 
 describe("loadConfig", () => {
   let tmpDir: string;
@@ -95,5 +95,46 @@ backend = "codex"
 
     expect(config.reviewLayers).toBe(3);
     expect(config.maxReviewFixLoops).toBe(1);
+  });
+});
+
+describe("BACKENDS", () => {
+  it("exports all three backends", () => {
+    expect(Object.keys(BACKENDS).sort()).toEqual(["claude", "codex", "opencode"]);
+  });
+
+  it("codex ignores model", () => {
+    const cmd = BACKENDS.codex("anything");
+    expect(cmd).toContain("codex exec");
+    expect(cmd).toContain("$AGENT_PROMPT");
+    expect(cmd).not.toContain("anything");
+  });
+
+  it("opencode includes model when provided", () => {
+    const cmd = BACKENDS.opencode("claude-sonnet-4-6");
+    expect(cmd).toContain("opencode run");
+    expect(cmd).toContain("claude-sonnet-4-6");
+    expect(cmd).toContain("$AGENT_PROMPT");
+  });
+
+  it("opencode omits --model when not provided", () => {
+    const cmd = BACKENDS.opencode();
+    expect(cmd).toContain("opencode run");
+    expect(cmd).not.toContain("--model");
+    expect(cmd).toContain("$AGENT_PROMPT");
+  });
+
+  it("claude includes model when provided", () => {
+    const cmd = BACKENDS.claude("claude-opus-4-7");
+    expect(cmd).toContain("claude");
+    expect(cmd).toContain("claude-opus-4-7");
+    expect(cmd).toContain("$AGENT_PROMPT");
+  });
+
+  it("claude omits --model when not provided", () => {
+    const cmd = BACKENDS.claude();
+    expect(cmd).toContain("claude");
+    expect(cmd).not.toContain("--model");
+    expect(cmd).toContain("$AGENT_PROMPT");
   });
 });
