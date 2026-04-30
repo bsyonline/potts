@@ -22,12 +22,10 @@ const testConfig = {
   agentMaxRetries: 3,
   coordinatorDbPath: ":memory:",
   workspacePath: "/tmp/test",
-  reviewLayers: 1,
   maxReviewFixLoops: 3,
   devCommand: "echo dev",
-  reviewCommands: ["echo rev1", "echo rev2", "echo rev3"] as [string, string, string],
-  fixCommands: ["echo fix1", "echo fix2", "echo fix3"] as [string, string, string],
-  verifyCommand: "echo verify",
+  reviewCommand: "echo review",
+  fixCommand: "echo fix",
 };
 
 describe("CoordinatorManager.triggerManualStep", () => {
