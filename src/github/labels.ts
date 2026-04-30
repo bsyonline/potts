@@ -8,14 +8,25 @@ export const PRIORITY_PREFIX = "priority:";
  * Keys are old names; values are the canonical new names.
  */
 const STAGE_ALIASES: Record<string, PipelineStage> = {
-  in_dev: "dev",
-  verifying: "verify",
-  fixing_1: "fix_1",
-  fixing_2: "fix_2",
-  fixing_3: "fix_3",
-  self_fixing_1: "self_fix_1",
-  self_fixing_2: "self_fix_2",
-  self_fixing_3: "self_fix_3",
+  // Pre-flatten legacy names
+  in_dev:        "dev",
+  verifying:     "blocked",   // verify stage removed — route stuck issues to blocked
+  fixing_1:      "fix",
+  fixing_2:      "fix",
+  fixing_3:      "fix",
+  self_fixing_1: "dev",
+  self_fixing_2: "dev",
+  self_fixing_3: "dev",
+  // Post-rename numbered suffixes
+  review_1:      "review",
+  review_2:      "review",
+  review_3:      "review",
+  fix_1:         "fix",
+  fix_2:         "fix",
+  fix_3:         "fix",
+  self_fix_1:    "dev",
+  self_fix_2:    "dev",
+  self_fix_3:    "dev",
 };
 
 export function pipelineLabel(stage: PipelineStage): string {

@@ -45,20 +45,19 @@ export async function listIssueComments(
   return response.data.map((comment) => comment.body ?? "").filter(Boolean);
 }
 
+function isReviewComment(body: string): boolean {
+  return /Status update: review/.test(body) && body.includes("Signal: REVIEW_COMPLETE");
+}
+
 export function findLatestReviewSummary(comments: string[]): string | null {
   for (const body of [...comments].reverse()) {
-    if (!/Status update: review_\d+/.test(body)) {
-      continue;
-    }
-
-    if (!body.includes("Signal: REVIEW_COMPLETE")) {
-      continue;
-    }
-
-    return body;
+    if (isReviewComment(body)) return body;
   }
-
   return null;
+}
+
+export function findAllReviewSummaries(comments: string[]): string[] {
+  return comments.filter(isReviewComment);
 }
 
 export function buildRetrySummary(
@@ -86,12 +85,11 @@ export function buildBlockedFailureSummary(
   errorSummary: string
 ): string {
   return [
-    `Status update: ${stage}`,
+    `Status update: blocked`,
     "",
     `Role: ${role}`,
-    "Signal: FAILED",
-    `Summary: Stage failed after ${attempt} of ${maxRetries} allowed attempts. ${errorSummary}`,
-    `Blocked from stage: ${stage}`,
-    `Resume by moving the issue back to pipeline:${stage} after fixing the underlying problem.`
+    "Signal: BLOCKED",
+    `Summary: Stage ${stage} failed after ${attempt} of ${maxRetries} attempts. ${errorSummary}`,
+    "Manual intervention required."
   ].join("\n");
 }
