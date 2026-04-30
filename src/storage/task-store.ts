@@ -220,4 +220,61 @@ export class TaskStore {
       .get(issueNumber, stage) as { count: number };
     return row.count;
   }
+
+  completedDevRetries(issueNumber: number): number {
+    const row = this.db
+      .prepare(
+        `
+          SELECT COUNT(*) as count
+          FROM tasks
+          WHERE issue_number = ? AND stage = 'dev' AND status = 'succeeded'
+        `
+      )
+      .get(issueNumber) as { count: number };
+    // First dev run is the initial run, not a retry. Retries start from the second success.
+    return Math.max(0, row.count - 1);
+  }
+
+  /** Get the most recent task for an issue (any stage/role), for UI display. */
+  getLatestTask(issueNumber: number): TaskRecord | null {
+    const row = this.db
+      .prepare(
+        `
+          SELECT id, issue_number, stage, role, status, attempt
+          FROM tasks
+          WHERE issue_number = ?
+          ORDER BY id DESC
+          LIMIT 1
+        `
+      )
+      .get(issueNumber) as TaskRow | undefined;
+    return row ? mapTask(row) : null;
+  }
+
+  /** List all tasks, optionally filtered by issue number. Used by IPC. */
+  listTasks(issueNumber?: number): Array<TaskRecord & {
+    signalType: string | null;
+    errorSummary: string | null;
+    startedAt: string | null;
+    finishedAt: string | null;
+  }> {
+    type FullRow = TaskRow & {
+      signal_type: string | null;
+      error_summary: string | null;
+      started_at: string | null;
+      finished_at: string | null;
+    };
+
+    const rows = issueNumber != null
+      ? this.db.prepare(`SELECT * FROM tasks WHERE issue_number = ? ORDER BY id DESC LIMIT 200`).all(issueNumber) as FullRow[]
+      : this.db.prepare(`SELECT * FROM tasks ORDER BY id DESC LIMIT 500`).all() as FullRow[];
+
+    return rows.map((r) => ({
+      ...mapTask(r),
+      signalType: r.signal_type,
+      errorSummary: r.error_summary,
+      startedAt: r.started_at,
+      finishedAt: r.finished_at,
+    }));
+  }
 }
