@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { BACKENDS } from "../config.js";
 import type { AppConfig } from "../config.js";
 import type { AgentDefinition } from "../storage/agent-store.js";
 import type { PipelineStage } from "../types.js";
@@ -26,9 +27,8 @@ function commandForStage(config: AppConfig, stage: PipelineStage): string {
 }
 
 function buildPrompt(basePrompt: string, agent: AgentDefinition | undefined): string {
-  let parts: string[] = [];
+  const parts: string[] = [];
 
-  // inject skill files
   if (agent?.skills?.length) {
     for (const skillPath of agent.skills) {
       try {
@@ -40,7 +40,6 @@ function buildPrompt(basePrompt: string, agent: AgentDefinition | undefined): st
     }
   }
 
-  // prepend agent system prompt
   if (agent?.prompt) {
     parts.push(agent.prompt);
   }
@@ -55,7 +54,10 @@ export async function runAgent(
   prompt: string,
   agent?: AgentDefinition
 ): Promise<string> {
-  const command = agent?.command ?? commandForStage(config, stage);
+  const command = agent
+    ? (BACKENDS[agent.backend]?.(agent.model ?? undefined) ?? commandForStage(config, stage))
+    : commandForStage(config, stage);
+
   const finalPrompt = buildPrompt(prompt, agent);
   const shell = process.env.SHELL || "/bin/zsh";
 
