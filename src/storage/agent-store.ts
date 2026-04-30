@@ -12,7 +12,7 @@ export interface AgentDefinition {
   /** Optional system-prompt prefix injected before every task prompt. */
   prompt: string | null;
   /** Runner tool: "claude" | "codex" | "opencode" */
-  backend: string;
+  backend: "claude" | "codex" | "opencode";
   /** Model identifier passed to the backend (null = backend default). */
   model: string | null;
   /** File paths of skills to load and inject into the prompt. */
@@ -24,8 +24,11 @@ export interface AgentDefinition {
 export type AgentDefinitionInput = Omit<AgentDefinition, "id" | "createdAt" | "updatedAt">;
 
 export interface PipelineStageConfig {
+  /** Which stage this row configures. */
   stage: PipelineStage;
+  /** Agent id assigned to this stage (null = use first matching role). */
   agentId: number | null;
+  /** Whether this stage is enabled in the pipeline (defaults to true). */
   enabled: boolean;
 }
 
@@ -42,7 +45,7 @@ interface AgentRow {
   name: string;
   role: AgentRole;
   prompt: string | null;
-  backend: string;
+  backend: "claude" | "codex" | "opencode";
   model: string | null;
   skills_json: string;
   created_at: string;
@@ -100,7 +103,7 @@ export class AgentStore {
   private migrate(): void {
     const cols = this.db
       .prepare("PRAGMA table_info(agents)")
-      .all() as TableInfoRow[];
+      .all() as unknown as TableInfoRow[];
     const hasCommand = cols.some((c) => c.name === "command");
 
     if (hasCommand) {
@@ -112,7 +115,7 @@ export class AgentStore {
           name        TEXT    NOT NULL UNIQUE,
           role        TEXT    NOT NULL,
           prompt      TEXT,
-          backend     TEXT    NOT NULL DEFAULT 'codex',
+          backend     TEXT    NOT NULL DEFAULT 'codex' CHECK(backend IN ('claude','codex','opencode')),
           model       TEXT,
           skills_json TEXT    NOT NULL DEFAULT '[]',
           created_at  TEXT    NOT NULL,
@@ -124,6 +127,19 @@ export class AgentStore {
         FROM agents_old;
 
         DROP TABLE agents_old;
+
+        CREATE TABLE IF NOT EXISTS pipeline_config (
+          stage    TEXT    PRIMARY KEY,
+          agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+          enabled  INTEGER NOT NULL DEFAULT 1
+        );
+
+        CREATE TABLE IF NOT EXISTS issue_agent_override (
+          issue_number INTEGER NOT NULL,
+          stage        TEXT    NOT NULL,
+          agent_id     INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          PRIMARY KEY (issue_number, stage)
+        );
       `);
     } else {
       this.db.exec(`
@@ -132,7 +148,7 @@ export class AgentStore {
           name        TEXT    NOT NULL UNIQUE,
           role        TEXT    NOT NULL,
           prompt      TEXT,
-          backend     TEXT    NOT NULL DEFAULT 'codex',
+          backend     TEXT    NOT NULL DEFAULT 'codex' CHECK(backend IN ('claude','codex','opencode')),
           model       TEXT,
           skills_json TEXT    NOT NULL DEFAULT '[]',
           created_at  TEXT    NOT NULL,
@@ -273,12 +289,15 @@ export class AgentStore {
   // ── agent resolution ────────────────────────────────────────────────────────
 
   resolveAgent(issueNumber: number, stage: PipelineStage, role: AgentRole): AgentDefinition | null {
+    // 1. issue override
     const override = this.getIssueAgentOverride(issueNumber, stage);
     if (override) return this.getAgent(override.agentId);
 
+    // 2. pipeline config
     const cfg = this.getPipelineStageConfig(stage);
     if (cfg?.agentId != null) return this.getAgent(cfg.agentId);
 
+    // 3. first role match
     const row = this.db
       .prepare("SELECT * FROM agents WHERE role = ? ORDER BY id LIMIT 1")
       .get(role) as AgentRow | undefined;

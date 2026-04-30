@@ -125,6 +125,9 @@ describe("AgentStore — migration from old schema", () => {
     expect(agents[0].model).toBeNull();
     expect((agents[0] as Record<string, unknown>).command).toBeUndefined();
 
+    expect(() => migratedStore.getPipelineConfig()).not.toThrow();
+    expect(() => migratedStore.resolveAgent(1, "dev", "developer")).not.toThrow();
+
     rmSync(OLD_DB);
   });
 });
