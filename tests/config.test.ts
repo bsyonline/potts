@@ -127,6 +127,7 @@ describe("BACKENDS", () => {
   it("claude includes model when provided", () => {
     const cmd = BACKENDS.claude("claude-opus-4-7");
     expect(cmd).toContain("claude");
+    expect(cmd).toContain("--dangerously-skip-permissions");
     expect(cmd).toContain("claude-opus-4-7");
     expect(cmd).toContain("$AGENT_PROMPT");
   });
@@ -134,6 +135,7 @@ describe("BACKENDS", () => {
   it("claude omits --model when not provided", () => {
     const cmd = BACKENDS.claude();
     expect(cmd).toContain("claude");
+    expect(cmd).toContain("--dangerously-skip-permissions");
     expect(cmd).not.toContain("--model");
     expect(cmd).toContain("$AGENT_PROMPT");
   });
