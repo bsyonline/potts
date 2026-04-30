@@ -1,15 +1,11 @@
-type ReviewLevel = 1 | 2 | 3;
-
 export type PipelineStage =
   | "todo"
   | "brainstorm"
   | "design"
   | "plan"
   | "dev"
-  | `review_${ReviewLevel}`
-  | `fix_${ReviewLevel}`
-  | `self_fix_${ReviewLevel}`
-  | "verify"
+  | "review"
+  | "fix"
   | "blocked"
   | "done";
 
@@ -28,7 +24,7 @@ export type AgentSignalType =
   | "PLAN_COMPLETE"
   | "DEV_COMPLETE"
   | "REVIEW_COMPLETE"
-  | "FIX_REVIEW_COMPLETE"
+  | "FIX_COMPLETE"
   | "VERIFY_COMPLETE"
   | "BLOCKED"
   | "FAILED";
