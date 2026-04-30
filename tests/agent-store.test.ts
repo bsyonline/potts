@@ -1,6 +1,7 @@
 import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentStore } from "../src/storage/agent-store.js";
 
@@ -22,16 +23,30 @@ describe("AgentStore — agents CRUD", () => {
     expect(store.listAgents()).toEqual([]);
   });
 
-  it("creates and retrieves an agent", () => {
-    const agent = store.createAgent({ name: "dev-bot", role: "developer", prompt: null, command: null, skills: [] });
+  it("creates and retrieves an agent with backend and model", () => {
+    const agent = store.createAgent({
+      name: "dev-bot", role: "developer", prompt: null,
+      backend: "codex", model: null, skills: [],
+    });
     expect(agent.id).toBeGreaterThan(0);
     expect(agent.name).toBe("dev-bot");
     expect(agent.role).toBe("developer");
+    expect(agent.backend).toBe("codex");
+    expect(agent.model).toBeNull();
     expect(agent.skills).toEqual([]);
 
     const fetched = store.getAgent(agent.id);
     expect(fetched).not.toBeNull();
-    expect(fetched!.name).toBe("dev-bot");
+    expect(fetched!.backend).toBe("codex");
+  });
+
+  it("stores backend and model correctly", () => {
+    const agent = store.createAgent({
+      name: "claude-bot", role: "developer", prompt: null,
+      backend: "claude", model: "claude-sonnet-4-6", skills: [],
+    });
+    expect(agent.backend).toBe("claude");
+    expect(agent.model).toBe("claude-sonnet-4-6");
   });
 
   it("returns null for unknown id", () => {
@@ -39,19 +54,27 @@ describe("AgentStore — agents CRUD", () => {
   });
 
   it("lists multiple agents", () => {
-    store.createAgent({ name: "a", role: "developer", prompt: null, command: null, skills: [] });
-    store.createAgent({ name: "b", role: "reviewer", prompt: null, command: null, skills: [] });
+    store.createAgent({ name: "a", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
+    store.createAgent({ name: "b", role: "reviewer", prompt: null, backend: "opencode", model: "gpt-4o", skills: [] });
     expect(store.listAgents()).toHaveLength(2);
   });
 
-  it("updates agent fields", () => {
-    const agent = store.createAgent({ name: "x", role: "developer", prompt: null, command: null, skills: [] });
-    const updated = store.updateAgent(agent.id, { name: "y", prompt: "be concise", skills: ["skill.md"] });
+  it("updates agent fields including backend and model", () => {
+    const agent = store.createAgent({
+      name: "x", role: "developer", prompt: null,
+      backend: "codex", model: null, skills: [],
+    });
+    const updated = store.updateAgent(agent.id, {
+      name: "y", prompt: "be concise",
+      backend: "claude", model: "claude-opus-4-7", skills: ["skill.md"],
+    });
     expect(updated).not.toBeNull();
     expect(updated!.name).toBe("y");
     expect(updated!.prompt).toBe("be concise");
+    expect(updated!.backend).toBe("claude");
+    expect(updated!.model).toBe("claude-opus-4-7");
     expect(updated!.skills).toEqual(["skill.md"]);
-    expect(updated!.role).toBe("developer"); // unchanged
+    expect(updated!.role).toBe("developer");
   });
 
   it("updateAgent returns null for unknown id", () => {
@@ -59,7 +82,10 @@ describe("AgentStore — agents CRUD", () => {
   });
 
   it("deletes an agent", () => {
-    const agent = store.createAgent({ name: "to-delete", role: "fixer", prompt: null, command: null, skills: [] });
+    const agent = store.createAgent({
+      name: "to-delete", role: "fixer", prompt: null,
+      backend: "codex", model: null, skills: [],
+    });
     expect(store.deleteAgent(agent.id)).toBe(true);
     expect(store.getAgent(agent.id)).toBeNull();
   });
@@ -69,13 +95,47 @@ describe("AgentStore — agents CRUD", () => {
   });
 });
 
+describe("AgentStore — migration from old schema", () => {
+  it("migrates a db with command column to backend/model schema", () => {
+    const OLD_DB = join(tmpdir(), "potts-agent-store-migration-test.sqlite");
+    if (existsSync(OLD_DB)) rmSync(OLD_DB);
+
+    const oldDb = new DatabaseSync(OLD_DB);
+    oldDb.exec(`
+      CREATE TABLE agents (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT    NOT NULL UNIQUE,
+        role        TEXT    NOT NULL,
+        prompt      TEXT,
+        command     TEXT,
+        skills_json TEXT    NOT NULL DEFAULT '[]',
+        created_at  TEXT    NOT NULL,
+        updated_at  TEXT    NOT NULL
+      );
+      INSERT INTO agents (name, role, prompt, command, skills_json, created_at, updated_at)
+      VALUES ('legacy', 'developer', NULL, 'my-custom-cmd', '[]', '2024-01-01T00:00:00Z', '2024-01-01T00:00:00Z');
+    `);
+    oldDb.close();
+
+    const migratedStore = new AgentStore(OLD_DB);
+    const agents = migratedStore.listAgents();
+    expect(agents).toHaveLength(1);
+    expect(agents[0].name).toBe("legacy");
+    expect(agents[0].backend).toBe("codex");
+    expect(agents[0].model).toBeNull();
+    expect((agents[0] as Record<string, unknown>).command).toBeUndefined();
+
+    rmSync(OLD_DB);
+  });
+});
+
 describe("AgentStore — pipeline config", () => {
   it("starts with empty config", () => {
     expect(store.getPipelineConfig()).toEqual([]);
   });
 
   it("sets and reads stage config", () => {
-    const agent = store.createAgent({ name: "r", role: "reviewer", prompt: null, command: null, skills: [] });
+    const agent = store.createAgent({ name: "r", role: "reviewer", prompt: null, backend: "codex", model: null, skills: [] });
     store.setPipelineConfig("review_1", agent.id, true);
     const cfg = store.getPipelineStageConfig("review_1");
     expect(cfg).not.toBeNull();
@@ -84,8 +144,8 @@ describe("AgentStore — pipeline config", () => {
   });
 
   it("upserts pipeline config", () => {
-    const a1 = store.createAgent({ name: "r1", role: "reviewer", prompt: null, command: null, skills: [] });
-    const a2 = store.createAgent({ name: "r2", role: "reviewer", prompt: null, command: null, skills: [] });
+    const a1 = store.createAgent({ name: "r1", role: "reviewer", prompt: null, backend: "codex", model: null, skills: [] });
+    const a2 = store.createAgent({ name: "r2", role: "reviewer", prompt: null, backend: "codex", model: null, skills: [] });
     store.setPipelineConfig("review_1", a1.id);
     store.setPipelineConfig("review_1", a2.id, false);
     const cfg = store.getPipelineStageConfig("review_1");
@@ -104,7 +164,7 @@ describe("AgentStore — issue agent overrides", () => {
   });
 
   it("sets and reads override", () => {
-    const agent = store.createAgent({ name: "d", role: "developer", prompt: null, command: null, skills: [] });
+    const agent = store.createAgent({ name: "d", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
     store.setIssueAgentOverride(42, "dev", agent.id);
     const ov = store.getIssueAgentOverride(42, "dev");
     expect(ov).not.toBeNull();
@@ -114,15 +174,15 @@ describe("AgentStore — issue agent overrides", () => {
   });
 
   it("upserts override", () => {
-    const a1 = store.createAgent({ name: "d1", role: "developer", prompt: null, command: null, skills: [] });
-    const a2 = store.createAgent({ name: "d2", role: "developer", prompt: null, command: null, skills: [] });
+    const a1 = store.createAgent({ name: "d1", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
+    const a2 = store.createAgent({ name: "d2", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
     store.setIssueAgentOverride(1, "dev", a1.id);
     store.setIssueAgentOverride(1, "dev", a2.id);
     expect(store.getIssueAgentOverride(1, "dev")!.agentId).toBe(a2.id);
   });
 
   it("deletes override", () => {
-    const agent = store.createAgent({ name: "d3", role: "developer", prompt: null, command: null, skills: [] });
+    const agent = store.createAgent({ name: "d3", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
     store.setIssueAgentOverride(5, "dev", agent.id);
     expect(store.deleteIssueAgentOverride(5, "dev")).toBe(true);
     expect(store.getIssueAgentOverride(5, "dev")).toBeNull();
@@ -139,21 +199,21 @@ describe("AgentStore — resolveAgent", () => {
   });
 
   it("returns first role match when no override or config", () => {
-    const agent = store.createAgent({ name: "fallback", role: "developer", prompt: null, command: null, skills: [] });
+    const agent = store.createAgent({ name: "fallback", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
     const resolved = store.resolveAgent(1, "dev", "developer");
     expect(resolved!.id).toBe(agent.id);
   });
 
   it("pipeline config takes priority over role match", () => {
-    store.createAgent({ name: "fallback", role: "developer", prompt: null, command: null, skills: [] });
-    const specific = store.createAgent({ name: "specific", role: "developer", prompt: null, command: null, skills: [] });
+    store.createAgent({ name: "fallback", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
+    const specific = store.createAgent({ name: "specific", role: "developer", prompt: null, backend: "claude", model: "claude-sonnet-4-6", skills: [] });
     store.setPipelineConfig("dev", specific.id);
     expect(store.resolveAgent(1, "dev", "developer")!.id).toBe(specific.id);
   });
 
   it("issue override takes priority over pipeline config", () => {
-    const pipeline = store.createAgent({ name: "pipe", role: "developer", prompt: null, command: null, skills: [] });
-    const override = store.createAgent({ name: "ovr", role: "developer", prompt: null, command: null, skills: [] });
+    const pipeline = store.createAgent({ name: "pipe", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
+    const override = store.createAgent({ name: "ovr", role: "developer", prompt: null, backend: "claude", model: null, skills: [] });
     store.setPipelineConfig("dev", pipeline.id);
     store.setIssueAgentOverride(7, "dev", override.id);
     expect(store.resolveAgent(7, "dev", "developer")!.id).toBe(override.id);

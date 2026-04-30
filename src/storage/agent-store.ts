@@ -11,8 +11,10 @@ export interface AgentDefinition {
   role: AgentRole;
   /** Optional system-prompt prefix injected before every task prompt. */
   prompt: string | null;
-  /** Optional shell command used instead of the default runner. */
-  command: string | null;
+  /** Runner tool: "claude" | "codex" | "opencode" */
+  backend: string;
+  /** Model identifier passed to the backend (null = backend default). */
+  model: string | null;
   /** File paths of skills to load and inject into the prompt. */
   skills: string[];
   createdAt: string;
@@ -22,11 +24,8 @@ export interface AgentDefinition {
 export type AgentDefinitionInput = Omit<AgentDefinition, "id" | "createdAt" | "updatedAt">;
 
 export interface PipelineStageConfig {
-  /** Which stage this row configures. */
   stage: PipelineStage;
-  /** Agent id assigned to this stage (null = use first matching role). */
   agentId: number | null;
-  /** Whether this stage is enabled in the pipeline (defaults to true). */
   enabled: boolean;
 }
 
@@ -43,7 +42,8 @@ interface AgentRow {
   name: string;
   role: AgentRole;
   prompt: string | null;
-  command: string | null;
+  backend: string;
+  model: string | null;
   skills_json: string;
   created_at: string;
   updated_at: string;
@@ -61,6 +61,10 @@ interface IssueOverrideRow {
   agent_id: number;
 }
 
+interface TableInfoRow {
+  name: string;
+}
+
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
 function nowIso(): string {
@@ -73,7 +77,8 @@ function mapAgent(row: AgentRow): AgentDefinition {
     name: row.name,
     role: row.role,
     prompt: row.prompt,
-    command: row.command,
+    backend: row.backend,
+    model: row.model,
     skills: JSON.parse(row.skills_json ?? "[]") as string[],
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -88,33 +93,66 @@ export class AgentStore {
   constructor(dbPath: string) {
     mkdirSync(dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
-    this.db.exec(`
-      PRAGMA journal_mode = WAL;
+    this.db.exec("PRAGMA journal_mode = WAL;");
+    this.migrate();
+  }
 
-      CREATE TABLE IF NOT EXISTS agents (
-        id          INTEGER PRIMARY KEY AUTOINCREMENT,
-        name        TEXT    NOT NULL UNIQUE,
-        role        TEXT    NOT NULL,
-        prompt      TEXT,
-        command     TEXT,
-        skills_json TEXT    NOT NULL DEFAULT '[]',
-        created_at  TEXT    NOT NULL,
-        updated_at  TEXT    NOT NULL
-      );
+  private migrate(): void {
+    const cols = this.db
+      .prepare("PRAGMA table_info(agents)")
+      .all() as TableInfoRow[];
+    const hasCommand = cols.some((c) => c.name === "command");
 
-      CREATE TABLE IF NOT EXISTS pipeline_config (
-        stage    TEXT    PRIMARY KEY,
-        agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
-        enabled  INTEGER NOT NULL DEFAULT 1
-      );
+    if (hasCommand) {
+      this.db.exec(`
+        ALTER TABLE agents RENAME TO agents_old;
 
-      CREATE TABLE IF NOT EXISTS issue_agent_override (
-        issue_number INTEGER NOT NULL,
-        stage        TEXT    NOT NULL,
-        agent_id     INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
-        PRIMARY KEY (issue_number, stage)
-      );
-    `);
+        CREATE TABLE agents (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          name        TEXT    NOT NULL UNIQUE,
+          role        TEXT    NOT NULL,
+          prompt      TEXT,
+          backend     TEXT    NOT NULL DEFAULT 'codex',
+          model       TEXT,
+          skills_json TEXT    NOT NULL DEFAULT '[]',
+          created_at  TEXT    NOT NULL,
+          updated_at  TEXT    NOT NULL
+        );
+
+        INSERT INTO agents (id, name, role, prompt, backend, model, skills_json, created_at, updated_at)
+        SELECT id, name, role, prompt, 'codex', NULL, skills_json, created_at, updated_at
+        FROM agents_old;
+
+        DROP TABLE agents_old;
+      `);
+    } else {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS agents (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          name        TEXT    NOT NULL UNIQUE,
+          role        TEXT    NOT NULL,
+          prompt      TEXT,
+          backend     TEXT    NOT NULL DEFAULT 'codex',
+          model       TEXT,
+          skills_json TEXT    NOT NULL DEFAULT '[]',
+          created_at  TEXT    NOT NULL,
+          updated_at  TEXT    NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS pipeline_config (
+          stage    TEXT    PRIMARY KEY,
+          agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+          enabled  INTEGER NOT NULL DEFAULT 1
+        );
+
+        CREATE TABLE IF NOT EXISTS issue_agent_override (
+          issue_number INTEGER NOT NULL,
+          stage        TEXT    NOT NULL,
+          agent_id     INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          PRIMARY KEY (issue_number, stage)
+        );
+      `);
+    }
   }
 
   // ── agents CRUD ─────────────────────────────────────────────────────────────
@@ -133,10 +171,19 @@ export class AgentStore {
     const now = nowIso();
     const result = this.db
       .prepare(
-        `INSERT INTO agents (name, role, prompt, command, skills_json, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO agents (name, role, prompt, backend, model, skills_json, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(input.name, input.role, input.prompt ?? null, input.command ?? null, JSON.stringify(input.skills ?? []), now, now);
+      .run(
+        input.name,
+        input.role,
+        input.prompt ?? null,
+        input.backend,
+        input.model ?? null,
+        JSON.stringify(input.skills ?? []),
+        now,
+        now,
+      );
     return this.getAgent(Number(result.lastInsertRowid))!;
   }
 
@@ -148,14 +195,15 @@ export class AgentStore {
       name: patch.name ?? existing.name,
       role: patch.role ?? existing.role,
       prompt: "prompt" in patch ? (patch.prompt ?? null) : existing.prompt,
-      command: "command" in patch ? (patch.command ?? null) : existing.command,
+      backend: patch.backend ?? existing.backend,
+      model: "model" in patch ? (patch.model ?? null) : existing.model,
       skills_json: JSON.stringify(patch.skills ?? existing.skills),
     };
     this.db
       .prepare(
-        `UPDATE agents SET name=?, role=?, prompt=?, command=?, skills_json=?, updated_at=? WHERE id=?`
+        `UPDATE agents SET name=?, role=?, prompt=?, backend=?, model=?, skills_json=?, updated_at=? WHERE id=?`
       )
-      .run(merged.name, merged.role, merged.prompt, merged.command, merged.skills_json, now, id);
+      .run(merged.name, merged.role, merged.prompt, merged.backend, merged.model, merged.skills_json, now, id);
     return this.getAgent(id)!;
   }
 
@@ -224,27 +272,13 @@ export class AgentStore {
 
   // ── agent resolution ────────────────────────────────────────────────────────
 
-  /**
-   * Returns the agent to use for a given issue + stage by priority:
-   * 1. issue-level override
-   * 2. pipeline_config assignment for that stage
-   * 3. first agent with matching role
-   * 4. null (caller uses default)
-   */
   resolveAgent(issueNumber: number, stage: PipelineStage, role: AgentRole): AgentDefinition | null {
-    // 1. issue override
     const override = this.getIssueAgentOverride(issueNumber, stage);
-    if (override) {
-      return this.getAgent(override.agentId);
-    }
+    if (override) return this.getAgent(override.agentId);
 
-    // 2. pipeline config
     const cfg = this.getPipelineStageConfig(stage);
-    if (cfg?.agentId != null) {
-      return this.getAgent(cfg.agentId);
-    }
+    if (cfg?.agentId != null) return this.getAgent(cfg.agentId);
 
-    // 3. first role match
     const row = this.db
       .prepare("SELECT * FROM agents WHERE role = ? ORDER BY id LIMIT 1")
       .get(role) as AgentRow | undefined;
