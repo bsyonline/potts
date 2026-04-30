@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AgentStore } from "../src/storage/agent-store.js";
 
 const DB_PATH = join(tmpdir(), "potts-agent-store-test.sqlite");
+const LEGACY_DB_PATH = join(tmpdir(), "potts-agent-store-legacy-fk-test.sqlite");
 
 let store: AgentStore;
 
@@ -16,6 +17,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (existsSync(DB_PATH)) rmSync(DB_PATH);
+  if (existsSync(LEGACY_DB_PATH)) rmSync(LEGACY_DB_PATH);
 });
 
 describe("AgentStore — agents CRUD", () => {
@@ -123,7 +125,7 @@ describe("AgentStore — migration from old schema", () => {
     expect(agents[0].name).toBe("legacy");
     expect(agents[0].backend).toBe("codex");
     expect(agents[0].model).toBeNull();
-    expect((agents[0] as Record<string, unknown>).command).toBeUndefined();
+    expect((agents[0] as unknown as Record<string, unknown>).command).toBeUndefined();
 
     expect(() => migratedStore.getPipelineConfig()).not.toThrow();
     expect(() => migratedStore.resolveAgent(1, "dev", "developer")).not.toThrow();
@@ -139,8 +141,8 @@ describe("AgentStore — pipeline config", () => {
 
   it("sets and reads stage config", () => {
     const agent = store.createAgent({ name: "r", role: "reviewer", prompt: null, backend: "codex", model: null, skills: [] });
-    store.setPipelineConfig("review_1", agent.id, true);
-    const cfg = store.getPipelineStageConfig("review_1");
+    store.setPipelineConfig("review", agent.id, true);
+    const cfg = store.getPipelineStageConfig("review");
     expect(cfg).not.toBeNull();
     expect(cfg!.agentId).toBe(agent.id);
     expect(cfg!.enabled).toBe(true);
@@ -149,9 +151,9 @@ describe("AgentStore — pipeline config", () => {
   it("upserts pipeline config", () => {
     const a1 = store.createAgent({ name: "r1", role: "reviewer", prompt: null, backend: "codex", model: null, skills: [] });
     const a2 = store.createAgent({ name: "r2", role: "reviewer", prompt: null, backend: "codex", model: null, skills: [] });
-    store.setPipelineConfig("review_1", a1.id);
-    store.setPipelineConfig("review_1", a2.id, false);
-    const cfg = store.getPipelineStageConfig("review_1");
+    store.setPipelineConfig("review", a1.id);
+    store.setPipelineConfig("review", a2.id, false);
+    const cfg = store.getPipelineStageConfig("review");
     expect(cfg!.agentId).toBe(a2.id);
     expect(cfg!.enabled).toBe(false);
   });
@@ -176,6 +178,19 @@ describe("AgentStore — issue agent overrides", () => {
     expect(ov!.stage).toBe("dev");
   });
 
+  it("lists overrides for one issue", () => {
+    const dev = store.createAgent({ name: "d", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
+    const review = store.createAgent({ name: "r", role: "reviewer", prompt: null, backend: "codex", model: null, skills: [] });
+    store.setIssueAgentOverride(42, "dev", dev.id);
+    store.setIssueAgentOverride(42, "review", review.id);
+    store.setIssueAgentOverride(99, "dev", dev.id);
+
+    expect(store.listIssueAgentOverrides(42)).toEqual([
+      { issueNumber: 42, stage: "dev", agentId: dev.id },
+      { issueNumber: 42, stage: "review", agentId: review.id },
+    ]);
+  });
+
   it("upserts override", () => {
     const a1 = store.createAgent({ name: "d1", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
     const a2 = store.createAgent({ name: "d2", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
@@ -193,6 +208,47 @@ describe("AgentStore — issue agent overrides", () => {
 
   it("deleteIssueAgentOverride returns false when not present", () => {
     expect(store.deleteIssueAgentOverride(99, "dev")).toBe(false);
+  });
+
+  it("repairs overrides whose foreign key points at migrated agents_old", () => {
+    const db = new DatabaseSync(LEGACY_DB_PATH);
+    db.exec(`
+      PRAGMA foreign_keys = OFF;
+      CREATE TABLE agents (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        name        TEXT    NOT NULL UNIQUE,
+        role        TEXT    NOT NULL,
+        prompt      TEXT,
+        backend     TEXT    NOT NULL DEFAULT 'codex',
+        model       TEXT,
+        skills_json TEXT    NOT NULL DEFAULT '[]',
+        created_at  TEXT    NOT NULL,
+        updated_at  TEXT    NOT NULL
+      );
+      INSERT INTO agents (id, name, role, prompt, backend, model, skills_json, created_at, updated_at)
+      VALUES (1, 'd', 'developer', NULL, 'codex', NULL, '[]', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z');
+      CREATE TABLE pipeline_config (
+        stage    TEXT    PRIMARY KEY,
+        agent_id INTEGER REFERENCES "agents_old"(id) ON DELETE SET NULL,
+        enabled  INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE TABLE issue_agent_override (
+        issue_number INTEGER NOT NULL,
+        stage        TEXT    NOT NULL,
+        agent_id     INTEGER NOT NULL REFERENCES "agents_old"(id) ON DELETE CASCADE,
+        PRIMARY KEY (issue_number, stage)
+      );
+      INSERT INTO pipeline_config (stage, agent_id, enabled) VALUES ('dev', 1, 1);
+      INSERT INTO issue_agent_override (issue_number, stage, agent_id) VALUES (42, 'dev', 1);
+    `);
+
+    const migrated = new AgentStore(LEGACY_DB_PATH);
+    const replacement = migrated.createAgent({ name: "d2", role: "developer", prompt: null, backend: "codex", model: null, skills: [] });
+
+    expect(migrated.getPipelineStageConfig("dev")!.agentId).toBe(1);
+    expect(migrated.getIssueAgentOverride(42, "dev")!.agentId).toBe(1);
+    migrated.setIssueAgentOverride(42, "dev", replacement.id);
+    expect(migrated.getIssueAgentOverride(42, "dev")!.agentId).toBe(replacement.id);
   });
 });
 

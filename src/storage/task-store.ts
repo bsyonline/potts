@@ -188,24 +188,33 @@ export class TaskStore {
       .run(blockedFromStage, errorSummary, now, now, taskId);
   }
 
-  getLatestTask(issueNumber: number, stage: PipelineStage, role: AgentRole): TaskRecord | null {
-    const row = this.db
-      .prepare(
-        `
-          SELECT id, issue_number, stage, role, status, attempt
-          FROM tasks
-          WHERE issue_number = ? AND stage = ? AND role = ?
-          ORDER BY id DESC
-          LIMIT 1
-        `
-      )
-      .get(issueNumber, stage, role) as TaskRow | undefined;
-
-    if (!row) {
-      return null;
-    }
-
-    return mapTask(row);
+  getLatestTask(issueNumber: number, stage: PipelineStage, role: AgentRole): TaskRecord | null;
+  getLatestTask(issueNumber: number): TaskRecord | null;
+  getLatestTask(issueNumber: number, stage?: PipelineStage, role?: AgentRole): TaskRecord | null {
+    const row = stage !== undefined && role !== undefined
+      ? this.db
+          .prepare(
+            `
+              SELECT id, issue_number, stage, role, status, attempt
+              FROM tasks
+              WHERE issue_number = ? AND stage = ? AND role = ?
+              ORDER BY id DESC
+              LIMIT 1
+            `
+          )
+          .get(issueNumber, stage, role) as TaskRow | undefined
+      : this.db
+          .prepare(
+            `
+              SELECT id, issue_number, stage, role, status, attempt
+              FROM tasks
+              WHERE issue_number = ?
+              ORDER BY id DESC
+              LIMIT 1
+            `
+          )
+          .get(issueNumber) as TaskRow | undefined;
+    return row ? mapTask(row) : null;
   }
 
   completedFixLoops(issueNumber: number, stage: PipelineStage): number {
@@ -235,22 +244,6 @@ export class TaskStore {
     return Math.max(0, row.count - 1);
   }
 
-  /** Get the most recent task for an issue (any stage/role), for UI display. */
-  getLatestTask(issueNumber: number): TaskRecord | null {
-    const row = this.db
-      .prepare(
-        `
-          SELECT id, issue_number, stage, role, status, attempt
-          FROM tasks
-          WHERE issue_number = ?
-          ORDER BY id DESC
-          LIMIT 1
-        `
-      )
-      .get(issueNumber) as TaskRow | undefined;
-    return row ? mapTask(row) : null;
-  }
-
   /** List all tasks, optionally filtered by issue number. Used by IPC. */
   listTasks(issueNumber?: number): Array<TaskRecord & {
     signalType: string | null;
@@ -266,8 +259,8 @@ export class TaskStore {
     };
 
     const rows = issueNumber != null
-      ? this.db.prepare(`SELECT * FROM tasks WHERE issue_number = ? ORDER BY id DESC LIMIT 200`).all(issueNumber) as FullRow[]
-      : this.db.prepare(`SELECT * FROM tasks ORDER BY id DESC LIMIT 500`).all() as FullRow[];
+      ? this.db.prepare(`SELECT * FROM tasks WHERE issue_number = ? ORDER BY id DESC LIMIT 200`).all(issueNumber) as unknown as FullRow[]
+      : this.db.prepare(`SELECT * FROM tasks ORDER BY id DESC LIMIT 500`).all() as unknown as FullRow[];
 
     return rows.map((r) => ({
       ...mapTask(r),

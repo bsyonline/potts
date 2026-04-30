@@ -68,6 +68,10 @@ interface TableInfoRow {
   name: string;
 }
 
+interface ForeignKeyRow {
+  table: string;
+}
+
 // ─── helpers ──────────────────────────────────────────────────────────────────
 
 function nowIso(): string {
@@ -169,12 +173,82 @@ export class AgentStore {
         );
       `);
     }
+
+    this.repairLegacyForeignKeyTargets();
+  }
+
+  private repairLegacyForeignKeyTargets(): void {
+    this.rebuildPipelineConfigIfNeeded();
+    this.rebuildIssueAgentOverrideIfNeeded();
+  }
+
+  private tableExists(table: string): boolean {
+    return Boolean(
+      this.db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?")
+        .get(table)
+    );
+  }
+
+  private referencesLegacyAgentsTable(table: string): boolean {
+    if (!this.tableExists(table)) return false;
+    const foreignKeys = this.db
+      .prepare(`PRAGMA foreign_key_list(${table})`)
+      .all() as unknown as ForeignKeyRow[];
+    return foreignKeys.some((fk) => fk.table === "agents_old");
+  }
+
+  private rebuildPipelineConfigIfNeeded(): void {
+    if (!this.referencesLegacyAgentsTable("pipeline_config")) return;
+
+    this.db.exec(`
+      PRAGMA foreign_keys = OFF;
+      BEGIN;
+      ALTER TABLE pipeline_config RENAME TO pipeline_config_legacy_fk;
+      CREATE TABLE pipeline_config (
+        stage    TEXT    PRIMARY KEY,
+        agent_id INTEGER REFERENCES agents(id) ON DELETE SET NULL,
+        enabled  INTEGER NOT NULL DEFAULT 1
+      );
+      INSERT INTO pipeline_config (stage, agent_id, enabled)
+      SELECT p.stage,
+             CASE WHEN a.id IS NULL THEN NULL ELSE p.agent_id END,
+             p.enabled
+      FROM pipeline_config_legacy_fk p
+      LEFT JOIN agents a ON a.id = p.agent_id;
+      DROP TABLE pipeline_config_legacy_fk;
+      COMMIT;
+      PRAGMA foreign_keys = ON;
+    `);
+  }
+
+  private rebuildIssueAgentOverrideIfNeeded(): void {
+    if (!this.referencesLegacyAgentsTable("issue_agent_override")) return;
+
+    this.db.exec(`
+      PRAGMA foreign_keys = OFF;
+      BEGIN;
+      ALTER TABLE issue_agent_override RENAME TO issue_agent_override_legacy_fk;
+      CREATE TABLE issue_agent_override (
+        issue_number INTEGER NOT NULL,
+        stage        TEXT    NOT NULL,
+        agent_id     INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+        PRIMARY KEY (issue_number, stage)
+      );
+      INSERT INTO issue_agent_override (issue_number, stage, agent_id)
+      SELECT o.issue_number, o.stage, o.agent_id
+      FROM issue_agent_override_legacy_fk o
+      JOIN agents a ON a.id = o.agent_id;
+      DROP TABLE issue_agent_override_legacy_fk;
+      COMMIT;
+      PRAGMA foreign_keys = ON;
+    `);
   }
 
   // ── agents CRUD ─────────────────────────────────────────────────────────────
 
   listAgents(): AgentDefinition[] {
-    const rows = this.db.prepare("SELECT * FROM agents ORDER BY id").all() as AgentRow[];
+    const rows = this.db.prepare("SELECT * FROM agents ORDER BY id").all() as unknown as AgentRow[];
     return rows.map(mapAgent);
   }
 
@@ -233,7 +307,7 @@ export class AgentStore {
   getPipelineConfig(): PipelineStageConfig[] {
     const rows = this.db
       .prepare("SELECT * FROM pipeline_config ORDER BY stage")
-      .all() as PipelineConfigRow[];
+      .all() as unknown as PipelineConfigRow[];
     return rows.map((r) => ({
       stage: r.stage as PipelineStage,
       agentId: r.agent_id,
@@ -267,6 +341,17 @@ export class AgentStore {
       .get(issueNumber, stage) as IssueOverrideRow | undefined;
     if (!row) return null;
     return { issueNumber: row.issue_number, stage: row.stage as PipelineStage, agentId: row.agent_id };
+  }
+
+  listIssueAgentOverrides(issueNumber: number): IssueAgentOverride[] {
+    const rows = this.db
+      .prepare("SELECT * FROM issue_agent_override WHERE issue_number=? ORDER BY stage")
+      .all(issueNumber) as unknown as IssueOverrideRow[];
+    return rows.map((row) => ({
+      issueNumber: row.issue_number,
+      stage: row.stage as PipelineStage,
+      agentId: row.agent_id,
+    }));
   }
 
   setIssueAgentOverride(issueNumber: number, stage: PipelineStage, agentId: number): void {
