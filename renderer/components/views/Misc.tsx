@@ -59,6 +59,25 @@ const ROLE_COLORS: Record<string, string> = {
 
 const ALL_ROLES = ['developer', 'reviewer', 'fixer', 'verifier', 'brainstormer', 'designer', 'planner'] as const
 
+const ALL_BACKENDS = ['claude', 'codex', 'opencode'] as const
+type Backend = typeof ALL_BACKENDS[number]
+
+const BACKEND_MODELS: Record<Backend, string[]> = {
+  claude:   ['claude-opus-4-7', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
+  codex:    [],
+  opencode: ['claude-opus-4-7', 'claude-sonnet-4-6', 'gpt-4o', 'o3', 'gemini-2.5-pro'],
+}
+
+const BACKEND_COMMANDS: Record<Backend, (model?: string) => string> = {
+  claude:   (m?) => m
+    ? `claude --dangerously-skip-permissions --model ${m} -p "$AGENT_PROMPT"`
+    : `claude --dangerously-skip-permissions -p "$AGENT_PROMPT"`,
+  codex:    ()  => `codex exec --ignore-user-config --ignore-rules --full-auto "$AGENT_PROMPT"`,
+  opencode: (m?) => m
+    ? `opencode run --dangerously-skip-permissions --model ${m} "$AGENT_PROMPT"`
+    : `opencode run --dangerously-skip-permissions "$AGENT_PROMPT"`,
+}
+
 interface AgentModalProps {
   agent?: AgentDefinitionUI
   skills: { path: string; name: string }[]
@@ -70,8 +89,14 @@ function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
   const [name, setName] = useState(agent?.name ?? '')
   const [role, setRole] = useState<string>(agent?.role ?? 'developer')
   const [prompt, setPrompt] = useState(agent?.prompt ?? '')
-  const [command, setCommand] = useState(agent?.command ?? '')
+  const [backend, setBackend] = useState<Backend>((agent?.backend as Backend) ?? 'codex')
+  const [model, setModel] = useState<string>(agent?.model ?? BACKEND_MODELS[(agent?.backend as Backend) ?? 'codex'][0] ?? '')
   const [selectedSkills, setSelectedSkills] = useState<string[]>(agent?.skills ?? [])
+
+  const handleBackendChange = (b: Backend) => {
+    setBackend(b)
+    setModel(BACKEND_MODELS[b][0] ?? '')
+  }
 
   const toggleSkill = (path: string) =>
     setSelectedSkills((prev) => prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path])
@@ -82,91 +107,118 @@ function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
       name: name.trim(),
       role: role as AgentDefinitionUI['role'],
       prompt: prompt.trim() || null,
-      command: command.trim() || null,
+      backend,
+      model: model || null,
       skills: selectedSkills,
     })
   }
 
+  const previewCommand = BACKEND_COMMANDS[backend](model || undefined)
+  const showModel = BACKEND_MODELS[backend].length > 0
+
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()} style={{ width: 480, maxHeight: '80vh', overflowY: 'auto' }}>
+      <div className="modal-panel" onClick={(e) => e.stopPropagation()} style={{ width: 480, maxHeight: '80vh', display: 'flex', flexDirection: 'column' }}>
         <div className="modal-header">
-          <h3>{agent ? 'Edit agent' : 'New agent'}</h3>
-          <button className="btn" onClick={onClose}><Icon name="close" size={13} /></button>
+          <span className="modal-title">{agent ? 'Edit agent' : 'New agent'}</span>
+          <button className="modal-close icon-btn" onClick={onClose}><Icon name="x" size={14} /></button>
         </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: '16px 0' }}>
-          <label className="field-row">
-            <span className="field-label">Name</span>
-            <input
-              className="field-value"
-              value={name}
-              placeholder="e.g. senior-reviewer"
-              style={{ flex: 1, border: '1px solid var(--line-2)', borderRadius: 5, padding: '3px 8px', background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 12, outline: 'none' }}
-              onChange={(e) => setName(e.target.value)}
-              autoFocus
-            />
-          </label>
-          <label className="field-row">
-            <span className="field-label">Role</span>
-            <select
-              value={role}
-              style={{ flex: 1, border: '1px solid var(--line-2)', borderRadius: 5, padding: '3px 8px', background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 12 }}
-              onChange={(e) => setRole(e.target.value)}
-            >
-              {ALL_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
-            </select>
-          </label>
-          <label className="field-row" style={{ alignItems: 'flex-start' }}>
-            <span className="field-label" style={{ paddingTop: 4 }}>System prompt</span>
-            <textarea
-              value={prompt}
-              rows={4}
-              placeholder="Optional prefix injected before every task prompt"
-              style={{ flex: 1, border: '1px solid var(--line-2)', borderRadius: 5, padding: '6px 8px', background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 12, resize: 'vertical', outline: 'none', fontFamily: 'inherit' }}
-              onChange={(e) => setPrompt(e.target.value)}
-            />
-          </label>
-          <label className="field-row">
-            <span className="field-label">Command</span>
-            <input
-              className="field-value mono"
-              value={command}
-              placeholder="Custom shell command (optional)"
-              style={{ flex: 1, border: '1px solid var(--line-2)', borderRadius: 5, padding: '3px 8px', background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 12, fontFamily: 'var(--font-mono)', outline: 'none' }}
-              onChange={(e) => setCommand(e.target.value)}
-            />
-          </label>
-          {skills.length > 0 && (
+        <div className="modal-form" style={{ overflowY: 'auto' }}>
+          <div className="modal-fields">
+            <label>
+              <span>Name</span>
+              <input
+                value={name}
+                placeholder="e.g. senior-reviewer"
+                onChange={(e) => setName(e.target.value)}
+                autoFocus
+              />
+            </label>
+            <label>
+              <span>Role</span>
+              <select
+                value={role}
+                style={{ padding: '7px 10px', border: '1px solid var(--line-2)', borderRadius: 6, background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 13, fontFamily: 'inherit', outline: 'none' }}
+                onChange={(e) => setRole(e.target.value)}
+              >
+                {ALL_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+              </select>
+            </label>
+            <label>
+              <span>Tool</span>
+              <select
+                value={backend}
+                style={{ padding: '7px 10px', border: '1px solid var(--line-2)', borderRadius: 6, background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 13, fontFamily: 'inherit', outline: 'none' }}
+                onChange={(e) => handleBackendChange(e.target.value as Backend)}
+              >
+                {ALL_BACKENDS.map((b) => <option key={b} value={b}>{b}</option>)}
+              </select>
+            </label>
+            {showModel && (
+              <label>
+                <span>Model</span>
+                <select
+                  value={model}
+                  style={{ padding: '7px 10px', border: '1px solid var(--line-2)', borderRadius: 6, background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 13, fontFamily: 'inherit', outline: 'none' }}
+                  onChange={(e) => setModel(e.target.value)}
+                >
+                  {BACKEND_MODELS[backend].map((m) => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </label>
+            )}
             <div>
-              <div className="field-label" style={{ marginBottom: 6 }}>Skills</div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {skills.map((s) => {
-                  const active = selectedSkills.includes(s.path)
-                  return (
-                    <button
-                      key={s.path}
-                      onClick={() => toggleSkill(s.path)}
-                      style={{
-                        padding: '3px 10px', borderRadius: 999, fontSize: 11,
-                        border: `1px solid ${active ? 'var(--accent)' : 'var(--line-2)'}`,
-                        background: active ? 'color-mix(in oklch, var(--accent) 15%, transparent)' : 'transparent',
-                        color: active ? 'var(--accent)' : 'var(--text-2)',
-                        cursor: 'pointer',
-                      }}
-                    >
-                      {s.name}
-                    </button>
-                  )
-                })}
+              <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--text-2)', display: 'block', marginBottom: 6 }}>Command</span>
+              <div style={{
+                padding: '7px 10px', borderRadius: 6, border: '1px solid var(--line-2)',
+                background: 'var(--surface-1)', color: 'var(--text-3)',
+                fontSize: 11.5, fontFamily: 'var(--font-mono)', wordBreak: 'break-all',
+                lineHeight: 1.5,
+              }}>
+                {previewCommand}
               </div>
             </div>
-          )}
-        </div>
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', paddingTop: 8, borderTop: '1px solid var(--line-1)' }}>
-          <button className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" onClick={handleSave} disabled={!name.trim()}>
-            {agent ? 'Save changes' : 'Create agent'}
-          </button>
+            <label>
+              <span>System prompt <span style={{ fontWeight: 400, color: 'var(--text-3)', fontSize: 11.5 }}>(optional prefix)</span></span>
+              <textarea
+                value={prompt}
+                rows={4}
+                placeholder="Injected before every task prompt"
+                style={{ padding: '7px 10px', border: '1px solid var(--line-2)', borderRadius: 6, background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 13, resize: 'vertical', outline: 'none', fontFamily: 'inherit' }}
+                onChange={(e) => setPrompt(e.target.value)}
+              />
+            </label>
+            {skills.length > 0 && (
+              <div>
+                <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--text-2)', display: 'block', marginBottom: 8 }}>Skills</span>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {skills.map((s) => {
+                    const active = selectedSkills.includes(s.path)
+                    return (
+                      <button
+                        key={s.path}
+                        onClick={() => toggleSkill(s.path)}
+                        style={{
+                          padding: '3px 10px', borderRadius: 999, fontSize: 11.5,
+                          border: `1px solid ${active ? 'var(--accent)' : 'var(--line-2)'}`,
+                          background: active ? 'color-mix(in oklch, var(--accent) 15%, transparent)' : 'transparent',
+                          color: active ? 'var(--accent)' : 'var(--text-2)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {s.name}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="modal-actions">
+            <button className="btn" onClick={onClose}>取消</button>
+            <button className="btn btn-primary" onClick={handleSave} disabled={!name.trim()}>
+              {agent ? '保存' : '创建'}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -261,12 +313,17 @@ export const AgentsView = ({
 
       {confirmDelete !== null && (
         <div className="modal-overlay" onClick={() => setConfirmDelete(null)}>
-          <div className="modal-panel" onClick={(e) => e.stopPropagation()} style={{ width: 320 }}>
-            <h3 style={{ marginBottom: 12 }}>Delete agent?</h3>
-            <p style={{ marginBottom: 20, opacity: 0.7, fontSize: 13 }}>This cannot be undone.</p>
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-              <button className="btn" onClick={() => setConfirmDelete(null)}>Cancel</button>
-              <button className="btn" style={{ color: 'var(--red)' }} onClick={() => handleDelete(confirmDelete)}>Delete</button>
+          <div className="modal-panel" onClick={(e) => e.stopPropagation()} style={{ width: 340 }}>
+            <div className="modal-header">
+              <span className="modal-title">删除 agent？</span>
+              <button className="modal-close icon-btn" onClick={() => setConfirmDelete(null)}><Icon name="x" size={14} /></button>
+            </div>
+            <div className="modal-form">
+              <p style={{ margin: 0, color: 'var(--text-2)', fontSize: 13 }}>此操作不可撤销。</p>
+              <div className="modal-actions">
+                <button className="btn" onClick={() => setConfirmDelete(null)}>取消</button>
+                <button className="btn" style={{ color: 'var(--red, #e05252)', borderColor: 'var(--red, #e05252)' }} onClick={() => handleDelete(confirmDelete)}>删除</button>
+              </div>
             </div>
           </div>
         </div>
