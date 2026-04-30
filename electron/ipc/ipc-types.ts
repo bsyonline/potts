@@ -174,7 +174,8 @@ export interface AgentDefinitionUI {
   name: string
   role: string
   prompt: string | null
-  command: string | null
+  backend: 'claude' | 'codex' | 'opencode'
+  model: string | null
   skills: string[]
   createdAt: string
   updatedAt: string

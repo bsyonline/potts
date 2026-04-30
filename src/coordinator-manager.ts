@@ -43,7 +43,8 @@ function migrateTomlAgents(agentStore: AgentStore, tomlPath: string): void {
       name: 'default',
       role: 'developer',
       prompt: null,
-      command: defaultCmd ?? null,
+      backend: (defaultBackend as any) ?? 'claude',
+      model: defaultModel ?? null,
       skills: [],
     })
   }
@@ -52,14 +53,17 @@ function migrateTomlAgents(agentStore: AgentStore, tomlPath: string): void {
   for (const [tomlRole, agentRole] of Object.entries(TOML_ROLE_TO_AGENT_ROLE)) {
     const section = agentSection[tomlRole] as Record<string, unknown> | undefined
     if (!section) continue
+    const backend = section.backend as string | undefined
+    const model = section.model as string | undefined
     const cmd = section.command as string | undefined
-    if (!cmd) continue // only migrate entries with an explicit command override
+    if (!cmd && !backend && !model) continue // only migrate entries with overrides
     const name = `${tomlRole}-agent`
     agentStore.createAgent({
       name,
       role: agentRole,
       prompt: null,
-      command: cmd,
+      backend: (backend as any) ?? 'claude',
+      model: model ?? null,
       skills: [],
     })
   }
