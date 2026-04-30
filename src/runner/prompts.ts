@@ -1,5 +1,4 @@
 import type { AgentRole, IssueRef, PipelineStage } from "../types.js";
-import { selfFixLevel } from "../pipeline/state-machine.js";
 
 export function buildPrompt(
   role: AgentRole,
@@ -63,18 +62,6 @@ export function buildPrompt(
     ].join("\n");
   }
 
-  if (selfFixLevel(stage) !== null) {
-    return [
-      ...common,
-      "The fix agent was unable to resolve the issues you identified during code review after multiple attempts.",
-      "You are now directly applying your own review feedback to the code.",
-      "Make the minimum changes needed to address the issues you identified. Do not re-review — just fix.",
-      "After making the fix, commit the changes.",
-      'If blocked, use: ```signal\n{"type":"BLOCKED","summary":"..."}\n```',
-      'Otherwise use: ```signal\n{"type":"FIX_REVIEW_COMPLETE","summary":"..."}\n```'
-    ].join("\n");
-  }
-
   if (role === "reviewer") {
     return [
       ...common,
@@ -91,7 +78,7 @@ export function buildPrompt(
       "Prefer using the provided review summary instead of re-querying remote metadata.",
       "If the root cause is unclear, use a brief systematic debugging approach.",
       'If blocked, use: ```signal\n{"type":"BLOCKED","summary":"..."}\n```',
-      'Otherwise use: ```signal\n{"type":"FIX_REVIEW_COMPLETE","summary":"..."}\n```'
+      'Otherwise use: ```signal\n{"type":"FIX_COMPLETE","summary":"..."}\n```'
     ].join("\n");
   }
 

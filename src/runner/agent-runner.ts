@@ -4,25 +4,20 @@ import { BACKENDS } from "../config.js";
 import type { AppConfig } from "../config.js";
 import type { AgentDefinition } from "../storage/agent-store.js";
 import type { PipelineStage } from "../types.js";
-import { fixLevel, reviewLevel, selfFixLevel } from "../pipeline/state-machine.js";
 
 function commandForStage(config: AppConfig, stage: PipelineStage): string {
-  const rl = reviewLevel(stage);
-  if (rl !== null) return config.reviewCommands[rl - 1];
-
-  const fl = fixLevel(stage);
-  if (fl !== null) return config.fixCommands[fl - 1];
-
-  const sfl = selfFixLevel(stage);
-  if (sfl !== null) return config.reviewCommands[sfl - 1]; // reviewer handles self-fix
-
   switch (stage) {
-    case "brainstorm": return config.devCommand;
-    case "design":     return config.devCommand;
-    case "plan":       return config.devCommand;
-    case "dev":        return config.devCommand;
-    case "verify":     return config.verifyCommand;
-    default:           throw new Error(`no agent command for stage: ${stage}`);
+    case "brainstorm":
+    case "design":
+    case "plan":
+    case "dev":
+      return config.devCommand;
+    case "review":
+      return config.reviewCommand;
+    case "fix":
+      return config.fixCommand;
+    default:
+      throw new Error(`no agent command for stage: ${stage}`);
   }
 }
 
