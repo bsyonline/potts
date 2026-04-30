@@ -1,7 +1,8 @@
-import React from 'react'
-import type { IssueUI, ProjectInfo } from '../../../electron/ipc/ipc-types'
+import React, { useEffect, useMemo, useState } from 'react'
+import type { AgentDefinitionUI, AgentRole, IssueAgentOverrideUI, IssueUI, PipelineStageConfigUI, ProjectInfo } from '../../../electron/ipc/ipc-types'
 import { Icon, Pill, Avatar, StatusBadge, Topbar, Empty, labelTone } from '../ui'
 import type { SimAgent } from '../../hooks/useSimulation'
+import { isElectron, useAgentStore, usePipelineConfig } from '../../hooks/useIpc'
 
 const PIPELINE_STAGES = [
   { id: 'queued',  label: 'Queued',  hint: 'Waiting for an agent' },
@@ -9,7 +10,56 @@ const PIPELINE_STAGES = [
   { id: 'review',  label: 'Review',  hint: 'Reading the PR' },
   { id: 'fixing',  label: 'Fixing',  hint: 'Addressing comments' },
   { id: 'merged',  label: 'Merged',  hint: 'Shipped to main' },
-]
+] as const
+
+type PipelineStageId = typeof PIPELINE_STAGES[number]['id']
+
+const STAGE_AGENT_ROLES: Record<PipelineStageId, SimAgent['role']> = {
+  queued: 'Scheduler',
+  dev: 'Developer',
+  review: 'Reviewer',
+  fixing: 'Developer',
+  merged: 'Scheduler',
+}
+
+const STAGE_AGENT_FALLBACKS: Record<PipelineStageId, { name: string; avatar: string; color: string }> = {
+  queued: { name: 'Scheduler', avatar: 'S', color: 'var(--stage-queued)' },
+  dev: { name: 'Developer', avatar: 'D', color: 'var(--stage-dev)' },
+  review: { name: 'Reviewer', avatar: 'R', color: 'var(--stage-review)' },
+  fixing: { name: 'Developer', avatar: 'D', color: 'var(--stage-fixing)' },
+  merged: { name: 'Scheduler', avatar: 'S', color: 'var(--stage-merged)' },
+}
+
+const STAGE_CUSTOM_AGENT_ROLES: Record<PipelineStageId, AgentRole | null> = {
+  queued: 'developer',
+  dev: 'developer',
+  review: 'reviewer',
+  fixing: 'fixer',
+  merged: null,
+}
+
+const ROLE_COLORS: Record<string, string> = {
+  developer: 'oklch(62% 0.16 265)',
+  reviewer: 'oklch(64% 0.14 25)',
+  fixer: 'oklch(60% 0.16 45)',
+  verifier: 'oklch(58% 0.14 155)',
+  brainstormer: 'oklch(60% 0.17 210)',
+  designer: 'oklch(60% 0.17 335)',
+  planner: 'oklch(56% 0.19 290)',
+}
+
+const agentAvatar = (agent: AgentDefinitionUI) => ({
+  name: agent.name,
+  avatar: agent.name.trim()[0]?.toUpperCase() ?? '?',
+  color: ROLE_COLORS[agent.role] ?? 'var(--accent)',
+})
+
+const stageConfigKey = (issue: IssueUI, stageId: PipelineStageId): string | null => {
+  if (stageId === 'queued' || stageId === 'dev') return 'dev'
+  if (stageId === 'review') return 'review'
+  if (stageId === 'fixing') return 'fix'
+  return null
+}
 
 const Stat = ({ label, value, hint, tone = 'neutral' }: { label: string; value: React.ReactNode; hint?: string; tone?: string }) => (
   <div className={`stat stat-${tone}`}>
@@ -28,6 +78,10 @@ export const PipelineView = ({ project, issues, agents, totalProgress, currentSt
   onOpenIssue: (issue: IssueUI) => void
   onOpenReview: (issue: IssueUI) => void
 }) => {
+  const { agents: customAgents } = useAgentStore(project.id)
+  const { config: pipelineConfig } = usePipelineConfig(project.id)
+  const [issueOverrides, setIssueOverrides] = useState<Record<number, IssueAgentOverrideUI[]>>({})
+
   const grouped: Record<string, IssueUI[]> = {}
   PIPELINE_STAGES.forEach((s) => { grouped[s.id] = [] })
   issues.forEach((i) => {
@@ -43,22 +97,67 @@ export const PipelineView = ({ project, issues, agents, totalProgress, currentSt
     busyAgents: agents.filter((a) => a.busy).length,
   }
 
+  const issueNumbersKey = useMemo(() => issues.map((i) => i.number).sort((a, b) => a - b).join(','), [issues])
+
+  useEffect(() => {
+    if (!isElectron || !project.id || issueNumbersKey.length === 0) {
+      setIssueOverrides({})
+      return
+    }
+
+    let cancelled = false
+    const issueNumbers = issueNumbersKey.split(',').map(Number).filter(Number.isFinite)
+    Promise.all(
+      issueNumbers.map(async (issueNumber) => {
+        const overrides = await window.potts.getIssueAgents(project.id, issueNumber).catch(() => [])
+        return [issueNumber, overrides] as const
+      })
+    ).then((entries) => {
+      if (cancelled) return
+      setIssueOverrides(Object.fromEntries(entries))
+    })
+
+    return () => { cancelled = true }
+  }, [project.id, issueNumbersKey])
+
+  const resolveCustomAgent = (issue: IssueUI, stageId: PipelineStageId): AgentDefinitionUI | null => {
+    const configStage = stageConfigKey(issue, stageId)
+    const role = STAGE_CUSTOM_AGENT_ROLES[stageId]
+    if (!configStage || !role) return null
+
+    const override = issueOverrides[issue.number]?.find((o) => o.stage === configStage)
+    if (override) return customAgents.find((a: AgentDefinitionUI) => a.id === override.agentId) ?? null
+
+    const cfg = pipelineConfig.find((c: PipelineStageConfigUI) => c.stage === configStage)
+    if (cfg?.agentId != null) return customAgents.find((a: AgentDefinitionUI) => a.id === cfg.agentId) ?? null
+
+    if (stageId === 'fixing') {
+      return customAgents.find((a: AgentDefinitionUI) => a.role === 'fixer')
+        ?? customAgents.find((a: AgentDefinitionUI) => a.role === 'developer')
+        ?? null
+    }
+    return customAgents.find((a: AgentDefinitionUI) => a.role === role) ?? null
+  }
+
   return (
     <div className="view view-pipeline">
       <Topbar
         title="Pipeline"
-        subtitle={`${project.name} · ${stats.inFlight} in flight, ${stats.queued} queued`}
+        subtitle={`Watch ${project.name} ship — ${stats.inFlight} in flight, ${stats.queued} queued`}
         actions={
           <>
             <Pill tone="neutral"><Icon name="branch" size={12} /> {project.defaultBranch}</Pill>
+            <Pill tone={project.ciStatus === 'failing' ? 'danger' : 'success'}>
+              <Icon name={project.ciStatus === 'failing' ? 'x' : 'check'} size={12} /> CI {project.ciStatus === 'unknown' ? 'passing' : project.ciStatus}
+            </Pill>
           </>
         }
       />
       <div className="pipeline-stats">
         <Stat label="In flight"     value={stats.inFlight}  hint="Active across all stages" />
         <Stat label="Queued"        value={stats.queued}    hint="Awaiting a dev agent" />
-        <Stat label="Shipped"       value={stats.merged}    hint="Merged to main" tone="success" />
-        <Stat label="Agents"        value={`${stats.busyAgents}/${Math.max(0, agents.length - 1)}`} hint="Working agents" tone="accent" />
+        <Stat label="Shipped today" value={stats.merged}    hint="Merged to main" tone="success" />
+        <Stat label="Working agents" value={`${stats.busyAgents}/${Math.max(0, agents.length - 1)}`} hint="Excludes scheduler" tone="accent" />
       </div>
       <div className="pipeline-board">
         {PIPELINE_STAGES.map((stage) => (
@@ -76,6 +175,15 @@ export const PipelineView = ({ project, issues, agents, totalProgress, currentSt
               {(grouped[stage.id] ?? []).map((issue) => {
                 const dev = agents.find((a) => a.id === issue.assignee)
                 const rev = agents.find((a) => a.id === (issue.reviewer ?? undefined))
+                const customAgent = resolveCustomAgent(issue, stage.id)
+                const stageAgent =
+                  customAgent
+                    ? agentAvatar(customAgent)
+                    : stage.id === 'dev' || stage.id === 'fixing'
+                    ? dev ?? agents.find((a) => a.role === 'Developer') ?? STAGE_AGENT_FALLBACKS[stage.id]
+                    : stage.id === 'review'
+                      ? rev ?? agents.find((a) => a.role === 'Reviewer') ?? STAGE_AGENT_FALLBACKS[stage.id]
+                      : agents.find((a) => a.role === STAGE_AGENT_ROLES[stage.id]) ?? STAGE_AGENT_FALLBACKS[stage.id]
                 const step = currentStepText(issue.number)
                 const prog = totalProgress(issue.number)
                 return (
@@ -104,6 +212,7 @@ export const PipelineView = ({ project, issues, agents, totalProgress, currentSt
                     )}
                     <div className="issue-card-foot">
                       <div className="issue-actors">
+                        <Avatar agent={stageAgent} size={20} ring={'busy' in stageAgent ? stageAgent.busy : false} />
                         {dev && <Avatar agent={dev} size={20} ring />}
                         {rev && <Avatar agent={rev} size={20} ring />}
                       </div>

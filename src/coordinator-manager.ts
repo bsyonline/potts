@@ -11,14 +11,9 @@ import type { AgentRole } from './types.js'
 // ─── TOML migration helper ────────────────────────────────────────────────────
 
 const TOML_ROLE_TO_AGENT_ROLE: Record<string, AgentRole> = {
-  dev:       'developer',
-  review_1:  'reviewer',
-  review_2:  'reviewer',
-  review_3:  'reviewer',
-  fixing_1:  'fixer',
-  fixing_2:  'fixer',
-  fixing_3:  'fixer',
-  verify:    'verifier',
+  dev:    'developer',
+  review: 'reviewer',
+  fix:    'fixer',
 }
 
 function migrateTomlAgents(agentStore: AgentStore, tomlPath: string): void {

@@ -11,9 +11,8 @@ function toUiStatus(stage: string | null): IssueUI['status'] {
   if (stage === 'done') return 'merged'
   if (stage === 'blocked') return 'blocked'
   if (stage === 'dev' || stage === 'in_dev') return 'dev'
-  if (stage.startsWith('review') || stage.startsWith('self_fix') || stage.startsWith('self_fixing')) return 'review'
-  if (stage.startsWith('fix') || stage.startsWith('fixing')) return 'fixing'
-  if (stage === 'verify' || stage === 'verifying') return 'review'
+  if (stage === 'review' || stage.startsWith('review')) return 'review'
+  if (stage === 'fix' || stage.startsWith('fix') || stage.startsWith('fixing')) return 'fixing'
   if (stage === 'brainstorm' || stage === 'design' || stage === 'plan') return 'dev'
   return 'queued'
 }

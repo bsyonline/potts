@@ -78,7 +78,6 @@ function patchProjectBlock(raw: string, projectId: string, section: string, key:
 
 /** Allowed fields that can be updated via the Settings UI */
 const ALLOWED_FIELDS = new Set<keyof ProjectSettings>([
-  'reviewLayers',
   'maxReviewFixLoops',
   'pollIntervalMs',
   'agentIdleTimeoutMs',
@@ -96,7 +95,6 @@ export function registerSettingsHandler(manager: CoordinatorManager): void {
       const p = manager.getProjects().find((proj) => proj.id === projectId)
       if (!p) return null
       return {
-        reviewLayers: p.reviewLayers,
         maxReviewFixLoops: p.maxReviewFixLoops,
         pollIntervalMs: p.pollIntervalMs,
         agentIdleTimeoutMs: p.agentIdleTimeoutMs,
@@ -127,7 +125,6 @@ export function registerSettingsHandler(manager: CoordinatorManager): void {
 
         // coordinator-level fields → write into [projects.coordinator] of the matching [[projects]] block
         const coordinatorFieldMap: Partial<Record<keyof ProjectSettings, string>> = {
-          reviewLayers:       'review_layers',
           maxReviewFixLoops:  'max_review_fix_loops',
           pollIntervalMs:     'poll_interval_ms',
           agentIdleTimeoutMs: 'agent_idle_timeout_ms',

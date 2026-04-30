@@ -34,6 +34,7 @@ export const IPC = {
   SET_PIPELINE_CONFIG: 'potts:set-pipeline-config',
 
   // Issue-level agent overrides
+  GET_ISSUE_AGENTS:  'potts:get-issue-agents',
   SET_ISSUE_AGENT:   'potts:set-issue-agent',
   DELETE_ISSUE_AGENT: 'potts:delete-issue-agent',
 
@@ -127,7 +128,6 @@ export interface TaskRecord {
 }
 
 export interface ProjectSettings {
-  reviewLayers: number
   maxReviewFixLoops: number
   pollIntervalMs: number
   agentIdleTimeoutMs: number
@@ -155,7 +155,7 @@ export interface AddProjectInput {
 // ─── Agent config ───────────────────────────────────────────────
 
 /** @deprecated — kept for backward-compat with TOML-based agent config */
-export const AGENT_ROLES = ['dev', 'review_1', 'review_2', 'review_3', 'fixing_1', 'fixing_2', 'fixing_3', 'verify'] as const
+export const AGENT_ROLES = ['dev', 'review', 'fix'] as const
 /** @deprecated — use AgentRole from src/types instead */
 export type AgentRoleDeprecated = typeof AGENT_ROLES[number]
 
@@ -192,6 +192,12 @@ export interface PipelineStageConfigUI {
   stage: string
   agentId: number | null
   enabled: boolean
+}
+
+export interface IssueAgentOverrideUI {
+  issueNumber: number
+  stage: string
+  agentId: number
 }
 
 export interface SkillInfo {
