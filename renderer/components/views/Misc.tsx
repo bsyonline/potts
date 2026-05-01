@@ -446,11 +446,24 @@ export const AgentsView = ({
       return
     }
 
-    const [dev, review, fix] = await Promise.all([
-      window.potts.getAgentStageDefaultSkill(projectId, agentId, 'dev').catch(() => null),
-      window.potts.getAgentStageDefaultSkill(projectId, agentId, 'review').catch(() => null),
-      window.potts.getAgentStageDefaultSkill(projectId, agentId, 'fix').catch(() => null),
-    ])
+    const getDefault = window.potts.getAgentStageDefaultSkill
+    if (typeof getDefault !== 'function') {
+      setEditingStageDefaults({ dev: '', review: '', fix: '' })
+      return
+    }
+
+    let dev: string | null = null
+    let review: string | null = null
+    let fix: string | null = null
+    try {
+      [dev, review, fix] = await Promise.all([
+        getDefault(projectId, agentId, 'dev').catch(() => null),
+        getDefault(projectId, agentId, 'review').catch(() => null),
+        getDefault(projectId, agentId, 'fix').catch(() => null),
+      ])
+    } catch {
+      // Non-fatal: keep defaults empty so edit modal still works.
+    }
 
     setEditingStageDefaults({
       dev: dev ?? '',
@@ -464,9 +477,10 @@ export const AgentsView = ({
     setEditing('new')
   }, [])
 
-  const openEdit = useCallback(async (agent: AgentDefinitionUI) => {
-    await loadStageDefaults(agent.id)
+  const openEdit = useCallback((agent: AgentDefinitionUI) => {
+    setEditingStageDefaults({ dev: '', review: '', fix: '' })
     setEditing(agent)
+    void loadStageDefaults(agent.id)
   }, [loadStageDefaults])
 
   const handleSave = useCallback(async (input: AgentDefinitionInput, stageDefaults: Record<string, string>) => {
