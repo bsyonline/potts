@@ -338,6 +338,9 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
     await reloadOverrides()
   }, [project.id, issue.number, reloadOverrides])
 
+  const isDevStage = ['todo', 'dev', 'in_dev'].includes(issue.pipelineStage)
+  const isReviewStage = issue.pipelineStage === 'review' || issue.pipelineStage?.startsWith('review')
+
   const handleTrigger = useCallback(async () => {
     if (triggerRunning || manualRunActive || stopping) return
     setTriggerRunning(true)
@@ -405,9 +408,6 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
   const reviewAgent = getConfiguredAgentForStage('review')
   const devCandidates = customAgents.filter((a: AgentDefinitionUI) => a.role === 'developer')
   const reviewCandidates = customAgents.filter((a: AgentDefinitionUI) => a.role === 'reviewer')
-
-  const isDevStage = ['todo', 'dev', 'in_dev'].includes(issue.pipelineStage)
-  const isReviewStage = issue.pipelineStage === 'review' || issue.pipelineStage?.startsWith('review')
   const issueRunning = manualRunActive || triggerRunning || agentRunning || stopping
   const showAgentOutput = !!stageToTriggerLabel(issue.pipelineStage) || issueRunning || logLines.length > 0
 
