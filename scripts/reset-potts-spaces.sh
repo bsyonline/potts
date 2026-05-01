@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # reset-potts-spaces.sh
 # Resets the potts-spaces demo repo to its initial state:
-#   - GitHub issues: all pipeline labels removed, replaced with pipeline:todo
-#   - GitHub remote: main branch reset to init commit (6118883, .gitignore only)
-#   - GitHub remote: feature branches deleted
-#   - Local workspace: checked out to main, local feature branches deleted
-#   - SQLite task store: all task records cleared
+#   - GitHub issues: delete all existing issues and recreate fresh issues
+#     with pipeline:todo (and keep non-pipeline labels)
+#
+# Notes:
+#   - This script intentionally resets ISSUES only.
+#   - It does NOT reset branches, remote history, task DB, or agents DB.
 #
 # Usage: bash scripts/reset-potts-spaces.sh [--dry-run]
 #
@@ -16,6 +17,7 @@ set -euo pipefail
 REPO="bsyonline/potts-spaces"
 WORKSPACE="/Users/rolex/Dev/workspace/ai/potts-spaces"
 SQLITE_DB="/Users/rolex/Dev/workspace/ai/potts/.potts/coordinator.sqlite"
+AGENTS_DB="/Users/rolex/Dev/workspace/ai/potts/.potts/agents.sqlite"
 INIT_COMMIT="6118883e556a8ea4240f9f1599c6ae50058fa96b"
 
 DRY_RUN=false
@@ -37,120 +39,83 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 echo "  Potts-spaces reset script"
 echo "  Repo:      $REPO"
 echo "  Workspace: $WORKSPACE"
-echo "  DB:        $SQLITE_DB"
-echo "  Init:      $INIT_COMMIT"
+echo "  Mode:      issues delete + recreate"
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 
 # ── 0. Confirm ──────────────────────────────────────────────
 if ! $DRY_RUN; then
-  read -r -p "This will DESTRUCTIVELY reset $REPO. Continue? [y/N] " confirm
+  read -r -p "This will delete and recreate all issues in $REPO. Continue? [y/N] " confirm
   if [[ "$(echo "$confirm" | tr '[:upper:]' '[:lower:]')" != "y" ]]; then
     echo "Aborted."
     exit 0
   fi
 fi
 
-# ── 1. Reset GitHub issues labels ───────────────────────────
-echo "1. Resetting issue labels..."
+# ── 1. Snapshot existing issues ──────────────────────────────
+echo "1. Snapshotting existing issues..."
 
-PIPELINE_LABELS=$(gh label list --repo "$REPO" --json name --limit 100 \
-  | python3 -c "import json,sys; print(','.join(x['name'] for x in json.load(sys.stdin) if x['name'].startswith('pipeline:') and x['name'] != 'pipeline:todo'))")
+SNAPSHOT=$(gh issue list --repo "$REPO" --state all --json id,number,title,body,labels --limit 200)
+SNAPSHOT_LINES=$(printf '%s' "$SNAPSHOT" | python3 -c '
+import base64, json, sys
+issues = json.load(sys.stdin)
+issues.sort(key=lambda x: x["number"])
+for i in issues:
+    labels = [l["name"] for l in i.get("labels", []) if not l["name"].startswith("pipeline:")]
+    title_b64 = base64.b64encode((i.get("title") or "").encode()).decode()
+    body_b64 = base64.b64encode((i.get("body") or "").encode()).decode()
+    labels_b64 = base64.b64encode(",".join(labels).encode()).decode()
+    print("{}\t{}\t{}\t{}\t{}".format(i["id"], i["number"], title_b64, body_b64, labels_b64))
+')
 
-# Collect both open and closed issues
-ALL_ISSUES=$(gh issue list --repo "$REPO" --state all --json number,state --limit 100 \
-  | python3 -c "import json,sys; print(' '.join(str(x['number'])+':'+x['state'] for x in json.load(sys.stdin)))")
+if [[ -z "$SNAPSHOT_LINES" ]]; then
+  echo "  No issues found. Nothing to reset."
+  echo ""
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  echo "  Complete"
+  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+  exit 0
+fi
 
-for entry in $ALL_ISSUES; do
-  num="${entry%%:*}"
-  state="${entry##*:}"
-  echo "  Issue #$num ($state): resetting to pipeline:todo"
+ISSUE_COUNT=$(printf '%s\n' "$SNAPSHOT_LINES" | wc -l | tr -d ' ')
+echo "  Found $ISSUE_COUNT issues"
 
+# ── 2. Delete existing issues ────────────────────────────────
+echo "2. Deleting existing issues..."
+while IFS=$'\t' read -r issue_id issue_num _title_b64 _body_b64 _labels_b64; do
+  [[ -z "$issue_id" ]] && continue
   if $DRY_RUN; then
-    [[ "$state" == "closed" ]] && echo "  [dry-run] gh issue reopen $num --repo $REPO"
-    echo "  [dry-run] gh issue edit $num --repo $REPO --remove-label ... --add-label pipeline:todo"
+    echo "  [dry-run] delete issue #$issue_num ($issue_id)"
   else
-    # Reopen if closed
-    if [[ "$state" == "closed" ]]; then
-      gh issue reopen "$num" --repo "$REPO"
-    fi
-    # Remove all existing pipeline: labels
-    if [[ -n "$PIPELINE_LABELS" ]]; then
-      gh issue edit "$num" --repo "$REPO" --remove-label "$PIPELINE_LABELS" 2>/dev/null || true
-    fi
-    # Add pipeline:todo
-    gh issue edit "$num" --repo "$REPO" --add-label "pipeline:todo"
-    echo "  ✓ Issue #$num reset to pipeline:todo"
+    gh api graphql \
+      -f query='mutation($id:ID!){deleteIssue(input:{issueId:$id}){clientMutationId}}' \
+      -f id="$issue_id" >/dev/null
+    echo "  ✓ Deleted issue #$issue_num"
   fi
-done
+done <<< "$SNAPSHOT_LINES"
 
-# ── 2. Local workspace: checkout main, clean local branches ──
-echo ""
-echo "2. Resetting local workspace..."
+# ── 3. Recreate fresh issues ─────────────────────────────────
+echo "3. Recreating issues with pipeline:todo..."
+while IFS=$'\t' read -r _issue_id old_num title_b64 body_b64 labels_b64; do
+  [[ -z "$title_b64" ]] && continue
 
-cd "$WORKSPACE"
+  title=$(printf '%s' "$title_b64" | python3 -c 'import base64,sys; print(base64.b64decode(sys.stdin.read()).decode())')
+  body=$(printf '%s' "$body_b64" | python3 -c 'import base64,sys; print(base64.b64decode(sys.stdin.read()).decode())')
+  labels_csv=$(printf '%s' "$labels_b64" | python3 -c 'import base64,sys; print(base64.b64decode(sys.stdin.read()).decode())')
 
-run git fetch origin
-run git checkout main
-run git reset --hard origin/main
-
-# Delete local feature branches (all branches starting with issue-)
-LOCAL_FEATURE_BRANCHES=$(git branch | grep -E '^\s*(issue-|agent/)' | tr -d ' ' || true)
-if [[ -n "$LOCAL_FEATURE_BRANCHES" ]]; then
-  for branch in $LOCAL_FEATURE_BRANCHES; do
-    echo "  Deleting local branch: $branch"
-    run git branch -D "$branch"
-  done
-else
-  echo "  No local feature branches to delete"
-fi
-
-# ── 3. Force-push main to init commit ────────────────────────
-echo ""
-echo "3. Force-pushing main to init commit ($INIT_COMMIT)..."
-
-if $DRY_RUN; then
-  echo "  [dry-run] git push --force-with-lease origin $INIT_COMMIT:refs/heads/main"
-else
-  git push --force-with-lease origin "${INIT_COMMIT}:refs/heads/main"
-  git reset --hard "$INIT_COMMIT"
-  echo "  ✓ main reset to init commit"
-fi
-
-# ── 4. Delete remote feature branches ────────────────────────
-echo ""
-echo "4. Deleting remote feature branches..."
-
-REMOTE_BRANCHES=$(git ls-remote --heads origin \
-  | awk '{print $2}' \
-  | sed 's|refs/heads/||' \
-  | grep -E '^(issue-|agent/)' || true)
-
-if [[ -n "$REMOTE_BRANCHES" ]]; then
-  for branch in $REMOTE_BRANCHES; do
-    echo "  Deleting remote branch: $branch"
-    run git push origin --delete "$branch"
-  done
-else
-  echo "  No remote feature branches to delete"
-fi
-
-# ── 5. Clear SQLite task store ────────────────────────────────
-echo ""
-echo "5. Clearing SQLite task store..."
-
-if [[ -f "$SQLITE_DB" ]]; then
+  echo "  Recreating issue from old #$old_num: $title"
   if $DRY_RUN; then
-    COUNT=$(sqlite3 "$SQLITE_DB" "SELECT COUNT(*) FROM tasks;")
-    echo "  [dry-run] Would delete $COUNT task records from $SQLITE_DB"
+    echo "  [dry-run] gh issue create --repo $REPO --title \"$title\" --body <body> --label pipeline:todo"
+    [[ -n "$labels_csv" ]] && echo "  [dry-run] gh issue edit <new-number> --repo $REPO --add-label \"$labels_csv\""
   else
-    COUNT=$(sqlite3 "$SQLITE_DB" "SELECT COUNT(*) FROM tasks;")
-    sqlite3 "$SQLITE_DB" "DELETE FROM tasks;"
-    echo "  ✓ Deleted $COUNT task records"
+    new_url=$(gh issue create --repo "$REPO" --title "$title" --body "$body" --label "pipeline:todo")
+    new_num="${new_url##*/}"
+    if [[ -n "$labels_csv" ]]; then
+      gh issue edit "$new_num" --repo "$REPO" --add-label "$labels_csv"
+    fi
+    echo "  ✓ Created issue #$new_num (from old #$old_num)"
   fi
-else
-  echo "  DB not found, skipping"
-fi
+done <<< "$SNAPSHOT_LINES"
 
 # ── Done ──────────────────────────────────────────────────────
 echo ""
@@ -158,11 +123,10 @@ echo "━━━━━━━━━━━━━━━━━━━━━━━━�
 if $DRY_RUN; then
   echo "  DRY RUN complete — no changes were made"
 else
-  echo "  ✓ Reset complete!"
+  echo "  ✓ Issues delete + recreate complete!"
   echo ""
   echo "  Next steps:"
-  echo "    1. Restart the Potts app (npm run app:dev)"
-  echo "    2. Click 'Sync' in Issues view to refresh"
-  echo "    3. Click 'Run workflow' to start the pipeline"
+  echo "    1. Click 'Sync' in Issues view to refresh"
+  echo "    2. Continue with your existing agents and local state"
 fi
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
