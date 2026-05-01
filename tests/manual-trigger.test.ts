@@ -5,6 +5,8 @@ vi.mock("../src/coordinator.js", () => ({
   Coordinator: vi.fn().mockImplementation(() => ({
     tick: vi.fn().mockResolvedValue(undefined),
     tickForIssue: vi.fn().mockResolvedValue(undefined),
+    abortRunningAgent: vi.fn(),
+    hasRunningAgent: vi.fn().mockReturnValue(false),
   })),
 }));
 
@@ -56,6 +58,14 @@ describe("CoordinatorManager.triggerManualStep", () => {
     const manager = new CoordinatorManager([testConfig]);
     await manager.triggerManualStep("test-project", 42);
     const mockCoordinator = vi.mocked(Coordinator).mock.results[0].value as { tickForIssue: ReturnType<typeof vi.fn> };
-    expect(mockCoordinator.tickForIssue).toHaveBeenCalledWith(42);
+    expect(mockCoordinator.tickForIssue).toHaveBeenCalledWith(42, undefined);
+  });
+
+  it("forwards manual override options to coordinator.tickForIssue", async () => {
+    const { Coordinator } = await import("../src/coordinator.js");
+    const manager = new CoordinatorManager([testConfig]);
+    await manager.triggerManualStep("test-project", 7, { skillPath: "/tmp/skill.md" });
+    const mockCoordinator = vi.mocked(Coordinator).mock.results[0].value as { tickForIssue: ReturnType<typeof vi.fn> };
+    expect(mockCoordinator.tickForIssue).toHaveBeenCalledWith(7, { skillPath: "/tmp/skill.md" });
   });
 });

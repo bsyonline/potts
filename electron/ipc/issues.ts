@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
 import type { CoordinatorManager } from '../../src/coordinator-manager.js'
 import { createGitHubClient } from '../../src/github/client.js'
-import type { IssueUI, TaskRecord } from './ipc-types.js'
+import type { IssueUI, TaskRecord, CreateIssueInput, CreateIssueResult } from './ipc-types.js'
 import { IPC } from './ipc-types.js'
 import { readPipelineStage } from '../../src/github/labels.js'
 
@@ -44,29 +44,29 @@ export function registerIssuesHandler(manager: CoordinatorManager): void {
 
       let ghIssues: Awaited<ReturnType<typeof client.issues.listForRepo>>['data'] = []
       try {
-        const resp = await client.issues.listForRepo({
+        const allIssues = await client.paginate(client.issues.listForRepo, {
           owner: projectConfig.githubOwner,
           repo: projectConfig.githubRepo,
           state: 'all',
           per_page: 100,
         })
-        ghIssues = resp.data.filter((i) => !i.pull_request)
+        ghIssues = allIssues.filter((i) => !i.pull_request)
       } catch (err) {
         console.error('[potts] GitHub issues fetch failed:', err)
         throw new Error(`GitHub API error: ${String(err)}`)
       }
 
       // Build PR map: issue_number → pr_number (from issue body mentions or branch name)
-      const prResp = await client.pulls.list({
+      const allPrs = await client.paginate(client.pulls.list, {
         owner: projectConfig.githubOwner,
         repo: projectConfig.githubRepo,
         state: 'all',
-        per_page: 50,
+        per_page: 100,
       }).catch(() => null)
 
       const prByBranch = new Map<string, number>()
-      if (prResp) {
-        for (const pr of prResp.data) {
+      if (allPrs) {
+        for (const pr of allPrs) {
           prByBranch.set(pr.head.ref, pr.number)
         }
       }
@@ -89,6 +89,7 @@ export function registerIssuesHandler(manager: CoordinatorManager): void {
 
         return {
           number: issue.number,
+          nodeId: issue.node_id,
           title: issue.title,
           labels: labels.filter((l) => !l.startsWith('pipeline:')),
           author: issue.user?.login ?? 'unknown',
@@ -122,8 +123,82 @@ export function registerIssuesHandler(manager: CoordinatorManager): void {
 
   ipcMain.handle(
     IPC.TRIGGER_MANUAL_STEP,
-    async (_, { projectId, issueNumber }: { projectId: string; issueNumber: number }): Promise<void> => {
-      await manager.triggerManualStep(projectId, issueNumber)
+    async (
+      _,
+      {
+        projectId,
+        issueNumber,
+        options,
+      }: { projectId: string; issueNumber: number; options?: { skillPath?: string } }
+    ): Promise<void> => {
+      await manager.triggerManualStep(projectId, issueNumber, options)
+    }
+  )
+
+  ipcMain.handle(
+    IPC.CREATE_ISSUE,
+    async (_, { projectId, input }: { projectId: string; input: CreateIssueInput }): Promise<CreateIssueResult> => {
+      const projectConfig = manager.getProjects().find((p) => p.id === projectId)
+      if (!projectConfig) return { ok: false, error: 'Project not found' }
+
+      const client = createGitHubClient(projectConfig)
+      try {
+        const resp = await client.issues.create({
+          owner: projectConfig.githubOwner,
+          repo: projectConfig.githubRepo,
+          title: input.title,
+          body: input.body ?? '',
+          labels: input.labels ?? [],
+        })
+        const issue = resp.data
+        const issueUI: IssueUI = {
+          number: issue.number,
+          nodeId: issue.node_id,
+          title: issue.title,
+          labels: (issue.labels as Array<string | { name?: string }>)
+            .map((l) => (typeof l === 'string' ? l : (l.name ?? '')))
+            .filter(Boolean),
+          author: issue.user?.login ?? 'unknown',
+          body: issue.body ?? '',
+          status: 'queued',
+          pipelineStage: 'todo',
+          assignee: null,
+          reviewer: null,
+          pr: null,
+          branch: null,
+          filesChanged: 0,
+          additions: 0,
+          deletions: 0,
+          createdAt: 'just now',
+          mergedAt: null,
+          htmlUrl: issue.html_url,
+          attempt: 0,
+        }
+        return { ok: true, issue: issueUI }
+      } catch (err) {
+        return { ok: false, error: String(err) }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    IPC.CLOSE_ISSUE,
+    async (_, { projectId, nodeId }: { projectId: string; nodeId: string }): Promise<{ ok: boolean; error?: string }> => {
+      const projectConfig = manager.getProjects().find((p) => p.id === projectId)
+      if (!projectConfig) return { ok: false, error: 'Project not found' }
+
+      const client = createGitHubClient(projectConfig)
+      try {
+        await (client as any).graphql(
+          `mutation DeleteIssue($issueId: ID!) {
+            deleteIssue(input: { issueId: $issueId }) { clientMutationId }
+          }`,
+          { issueId: nodeId }
+        )
+        return { ok: true }
+      } catch (err) {
+        return { ok: false, error: String(err) }
+      }
     }
   )
 }

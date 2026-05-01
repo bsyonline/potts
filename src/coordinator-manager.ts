@@ -24,26 +24,11 @@ function migrateTomlAgents(agentStore: AgentStore, tomlPath: string): void {
   try {
     toml = parseToml(readFileSync(tomlPath, 'utf8')) as Record<string, unknown>
   } catch {
-    return // potts.toml missing or unparseable — nothing to migrate
+    // potts.toml missing or unparseable — nothing to migrate
+    return
   }
 
   const agentSection = (toml.agent ?? {}) as Record<string, unknown>
-  const defaultCmd = agentSection.command as string | undefined
-  const defaultModel = agentSection.model as string | undefined
-  const defaultBackend = agentSection.backend as string | undefined
-
-  // Create a "default" developer agent if global settings are present
-  if (defaultBackend || defaultModel || defaultCmd) {
-    agentStore.createAgent({
-      name: 'default',
-      role: 'developer',
-      prompt: null,
-      backend: (defaultBackend as any) ?? 'claude',
-      model: defaultModel ?? null,
-      skills: [],
-    })
-  }
-
   // Create per-role agents from [agent.<role>] sections
   for (const [tomlRole, agentRole] of Object.entries(TOML_ROLE_TO_AGENT_ROLE)) {
     const section = agentSection[tomlRole] as Record<string, unknown> | undefined
@@ -76,6 +61,7 @@ export interface ProjectConfig extends AppConfig {
 export type CoordinatorEvent =
   | { type: 'tick-ok'; issueNumber?: number; stage?: string }
   | { type: 'stage-changed'; issueNumber: number; from: string; to: string; summary?: string }
+  | { type: 'agent-output'; issueNumber: number; chunk: string }
   | { type: 'error'; error: string; issueNumber?: number }
 
 type EventCallback = (projectId: string, event: CoordinatorEvent) => void
@@ -141,7 +127,9 @@ export class CoordinatorManager {
   stopProject(projectId: string): void {
     const entry = this.entries.get(projectId)
     if (!entry) return
+    entry.coordinator.abortRunningAgent()
     entry.running = false
+    entry.manualBusy = false
     if (entry.timer) {
       clearInterval(entry.timer)
       entry.timer = undefined
@@ -156,6 +144,12 @@ export class CoordinatorManager {
 
   isRunning(projectId: string): boolean {
     return this.entries.get(projectId)?.running ?? false
+  }
+
+  isBusy(projectId: string): boolean {
+    const entry = this.entries.get(projectId)
+    if (!entry) return false
+    return entry.running || entry.manualBusy || entry.coordinator.hasRunningAgent()
   }
 
   getProjects(): ProjectConfig[] {
@@ -180,13 +174,13 @@ export class CoordinatorManager {
     return this.entries.get(projectId)?.agentStore
   }
 
-  async triggerManualStep(projectId: string, issueNumber: number): Promise<void> {
+  async triggerManualStep(projectId: string, issueNumber: number, options?: { skillPath?: string }): Promise<void> {
     const entry = this.entries.get(projectId)
     if (!entry) throw new Error(`Project ${projectId} not found`)
     if (entry.running) throw new Error(`Cannot trigger manual step while project is running`)
     entry.manualBusy = true
     try {
-      await entry.coordinator.tickForIssue(issueNumber)
+      await entry.coordinator.tickForIssue(issueNumber, options)
     } finally {
       entry.manualBusy = false
     }
@@ -222,6 +216,12 @@ export class CoordinatorManager {
     } catch {
       // Ignore reload errors — user will see stale settings
     }
+  }
+
+  abortAgent(projectId: string, issueNumber: number): void {
+    const entry = this.entries.get(projectId)
+    if (!entry) return
+    entry.coordinator.abortAgent(issueNumber)
   }
 
   private emit(projectId: string, event: CoordinatorEvent): void {

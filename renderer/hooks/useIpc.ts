@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import type {
   ProjectInfo, IssueUI, TaskRecord, DiffData, ProjectSettings,
   AgentsConfig, AgentRoleConfig, AgentRole, AddProjectInput,
-  AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, SkillInfo
+  AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, IssueAgentOverrideUI, SkillInfo, AgentOutputEvent,
+  StageChangedEvent, CreateIssueInput, CreateIssueResult
 } from '../../electron/ipc/ipc-types'
 
 // Type declaration for the window.potts API exposed by preload
@@ -25,17 +26,25 @@ declare global {
       deleteAgent: (projectId: string, id: number) => Promise<boolean>
       getPipelineConfig: (projectId: string) => Promise<PipelineStageConfigUI[]>
       setPipelineConfig: (projectId: string, stage: string, agentId: number | null, enabled?: boolean) => Promise<{ ok: boolean }>
+      getIssueAgents: (projectId: string, issueNumber: number) => Promise<IssueAgentOverrideUI[]>
       setIssueAgent: (projectId: string, issueNumber: number, stage: string, agentId: number) => Promise<{ ok: boolean }>
       deleteIssueAgent: (projectId: string, issueNumber: number, stage: string) => Promise<boolean>
+      getAgentStageDefaultSkill: (projectId: string, agentId: number, stage: string) => Promise<string | null>
+      setAgentStageDefaultSkill: (projectId: string, agentId: number, stage: string, skillPath: string) => Promise<{ ok: boolean }>
+      deleteAgentStageDefaultSkill: (projectId: string, agentId: number, stage: string) => Promise<boolean>
       listSkills: () => Promise<SkillInfo[]>
       startProject: (projectId: string) => Promise<{ running: boolean }>
       stopProject: (projectId: string) => Promise<{ running: boolean }>
+      abortAgent: (projectId: string, issueNumber: number) => Promise<{ ok: boolean }>
       addProject: (input: AddProjectInput) => Promise<{ ok: boolean; projectId?: string; error?: string }>
       deleteProject: (projectId: string) => Promise<{ ok: boolean; error?: string }>
-      triggerManualStep: (projectId: string, issueNumber: number) => Promise<void>
+      triggerManualStep: (projectId: string, issueNumber: number, options?: { skillPath?: string }) => Promise<void>
+      createIssue: (projectId: string, input: CreateIssueInput) => Promise<CreateIssueResult>
+      closeIssue: (projectId: string, nodeId: string) => Promise<{ ok: boolean; error?: string }>
       windowControl: (action: 'close' | 'minimize' | 'maximize') => void
       onTick: (cb: (event: import('../../electron/ipc/ipc-types').TickEvent) => void) => () => void
-      onStageChanged: (cb: (event: import('../../electron/ipc/ipc-types').TickEvent) => void) => () => void
+      onStageChanged: (cb: (event: StageChangedEvent) => void) => () => void
+      onAgentOutput: (cb: (event: AgentOutputEvent) => void) => () => void
     }
   }
 }
@@ -43,20 +52,36 @@ declare global {
 /** True when running inside Electron (window.potts is available) */
 export const isElectron = typeof window !== 'undefined' && !!window.potts
 
+function toUiStatus(stage: string): IssueUI['status'] {
+  if (!stage || stage === 'todo') return 'queued'
+  if (stage === 'done') return 'merged'
+  if (stage === 'blocked') return 'blocked'
+  if (stage === 'dev' || stage === 'in_dev') return 'dev'
+  if (stage === 'review' || stage.startsWith('review')) return 'review'
+  if (stage === 'fix' || stage.startsWith('fix') || stage.startsWith('fixing')) return 'fixing'
+  if (stage === 'brainstorm' || stage === 'design' || stage === 'plan') return 'dev'
+  return 'queued'
+}
+
 export function useProjects() {
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const latestLoadIdRef = useRef(0)
 
   const load = useCallback(async () => {
     if (!isElectron) { setLoading(false); return }
+    const loadId = ++latestLoadIdRef.current
     try {
       const data = await window.potts.getProjects()
+      if (loadId !== latestLoadIdRef.current) return
       setProjects(data)
       setError(null)
     } catch (e) {
+      if (loadId !== latestLoadIdRef.current) return
       setError(String(e))
     } finally {
+      if (loadId !== latestLoadIdRef.current) return
       setLoading(false)
     }
   }, [])
@@ -96,7 +121,23 @@ export function useIssues(projectId: string | null) {
 
   useEffect(() => { load() }, [load])
 
-  return { issues, loading, error, lastSynced, reload: load }
+  const addIssue = useCallback((issue: IssueUI) => {
+    setIssues(prev => [issue, ...prev])
+  }, [])
+
+  const removeIssue = useCallback((issueNumber: number) => {
+    setIssues(prev => prev.filter(i => i.number !== issueNumber))
+  }, [])
+
+  const updateIssueStage = useCallback((issueNumber: number, toStage: string) => {
+    setIssues(prev => prev.map(i =>
+      i.number === issueNumber
+        ? { ...i, pipelineStage: toStage, status: toUiStatus(toStage) }
+        : i
+    ))
+  }, [])
+
+  return { issues, loading, error, lastSynced, reload: load, addIssue, removeIssue, updateIssueStage }
 }
 
 export function useAddProject() {
@@ -273,6 +314,50 @@ export function usePipelineConfig(projectId: string | null) {
   return { config, reload: load, set }
 }
 
+export function useIssueAgentOverrides(projectId: string | null, issueNumber: number | null) {
+  const [overrides, setOverrides] = useState<IssueAgentOverrideUI[]>([])
+
+  const load = useCallback(async () => {
+    if (!isElectron || !projectId || issueNumber == null) {
+      setOverrides([])
+      return
+    }
+    const data = await window.potts.getIssueAgents(projectId, issueNumber).catch(() => [])
+    setOverrides(data)
+  }, [projectId, issueNumber])
+
+  useEffect(() => { load() }, [load])
+
+  return { overrides, reload: load }
+}
+
+export function useAgentStageDefaultSkill(projectId: string | null, agentId: number | null, stage: string) {
+  const [skillPath, setSkillPath] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    if (!isElectron || !projectId || agentId == null) {
+      setSkillPath(null)
+      return
+    }
+    const value = await window.potts.getAgentStageDefaultSkill(projectId, agentId, stage).catch(() => null)
+    setSkillPath(value)
+  }, [projectId, agentId, stage])
+
+  useEffect(() => { load() }, [load])
+
+  const set = useCallback(async (next: string | null) => {
+    if (!isElectron || !projectId || agentId == null) return
+    if (next) {
+      await window.potts.setAgentStageDefaultSkill(projectId, agentId, stage, next)
+    } else {
+      await window.potts.deleteAgentStageDefaultSkill(projectId, agentId, stage)
+    }
+    await load()
+  }, [projectId, agentId, stage, load])
+
+  return { skillPath, set, reload: load }
+}
+
 export function useSkills() {
   const [skills, setSkills] = useState<SkillInfo[]>([])
 
@@ -284,3 +369,49 @@ export function useSkills() {
   return skills
 }
 
+const AGENT_ABORT_SENTINEL = '[potts:agent-aborted]'
+
+// Strip ANSI escape codes for plain-text display
+function stripAnsi(str: string): string {
+  // eslint-disable-next-line no-control-regex
+  return str.replace(/\x1b\[[0-9;]*[mGKHF]/g, '').replace(/\x1b\].*?\x07/g, '')
+}
+
+/** Accumulates live agent stdout/stderr chunks for a specific issue. */
+export function useAgentLog(projectId: string | null, issueNumber: number | null) {
+  const [lines, setLines] = useState<string[]>([])
+  const [running, setRunning] = useState(false)
+
+  useEffect(() => {
+    if (!isElectron || !projectId || issueNumber == null) return
+    setLines([])
+    setRunning(false)
+
+    if (typeof window.potts.onAgentOutput !== 'function') return
+    const unsub = window.potts.onAgentOutput((event) => {
+      if (event.projectId !== projectId || event.issueNumber !== issueNumber) return
+      if (event.chunk === AGENT_ABORT_SENTINEL) {
+        setRunning(false)
+        return
+      }
+      const text = stripAnsi(event.chunk)
+      if (!text) return
+      setRunning(true)
+      setLines((prev) => {
+        const combined = (prev.length > 0 ? prev[prev.length - 1] : '') + text
+        const split = combined.split('\n')
+        return [...prev.slice(0, -1), ...split]
+      })
+    })
+
+    const unsubStage = window.potts.onStageChanged((event) => {
+      if (event.projectId !== projectId) return
+      if (event.issueNumber !== issueNumber) return
+      setRunning(false)
+    })
+
+    return () => { unsub(); unsubStage() }
+  }, [projectId, issueNumber])
+
+  return { lines, running }
+}

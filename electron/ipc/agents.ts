@@ -75,23 +75,63 @@ function patchTomlSection(
 
 // ─── Skills scanner ──────────────────────────────────────────────
 
-const SKILLS_DIRS = [
-  resolve(process.cwd(), 'skills'),
-  resolve(process.env.HOME ?? '', '.claude', 'skills'),
-]
+const HOME = process.env.HOME ?? ''
 
-function listSkills(): { path: string; name: string }[] {
-  const results: { path: string; name: string }[] = []
-  for (const dir of SKILLS_DIRS) {
+/**
+ * Scan a plugin cache root. Structure: CACHE/marketplace/plugin/version_or_hash/skills/
+ * Groups skills by plugin name, tags with source ('codex' | 'claude').
+ */
+function scanPluginCache(
+  cacheBase: string,
+  source: string,
+): { dir: string; group: string; source: string }[] {
+  const results: { dir: string; group: string; source: string }[] = []
+  try {
+    for (const marketplace of readdirSync(cacheBase, { withFileTypes: true })) {
+      if (!marketplace.isDirectory()) continue
+      const marketplaceDir = resolve(cacheBase, marketplace.name)
+      for (const plugin of readdirSync(marketplaceDir, { withFileTypes: true })) {
+        if (!plugin.isDirectory()) continue
+        const pluginDir = resolve(marketplaceDir, plugin.name)
+        for (const version of readdirSync(pluginDir, { withFileTypes: true })) {
+          if (!version.isDirectory()) continue
+          const skillsDir = resolve(pluginDir, version.name, 'skills')
+          try {
+            readdirSync(skillsDir)
+            results.push({ dir: skillsDir, group: plugin.name, source })
+          } catch { /* no skills dir */ }
+        }
+      }
+    }
+  } catch { /* cache dir doesn't exist */ }
+  return results
+}
+
+type SkillDir = { dir: string; group: string; source: string }
+
+function buildSkillsDirs(): SkillDir[] {
+  return [
+    { dir: resolve(process.cwd(), 'skills'), group: 'project', source: 'project' },
+    // User-installed skills (gstack and others install here)
+    { dir: resolve(HOME, '.claude', 'skills'), group: 'user', source: 'claude' },
+    { dir: resolve(HOME, '.codex',  'skills'), group: 'user', source: 'codex' },
+    ...scanPluginCache(resolve(HOME, '.claude', 'plugins', 'cache'), 'claude'),
+    ...scanPluginCache(resolve(HOME, '.codex',  'plugins', 'cache'), 'codex'),
+  ]
+}
+
+function listSkills(): { path: string; name: string; group: string; source: string }[] {
+  const results: { path: string; name: string; group: string; source: string }[] = []
+  for (const { dir, group, source } of buildSkillsDirs()) {
     try {
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (entry.isFile() && entry.name.endsWith('.md')) {
-          results.push({ path: resolve(dir, entry.name), name: basename(entry.name, '.md') })
+          results.push({ path: resolve(dir, entry.name), name: basename(entry.name, '.md'), group, source })
         } else if (entry.isDirectory()) {
           const skillFile = resolve(dir, entry.name, 'SKILL.md')
           try {
             readFileSync(skillFile) // existence check
-            results.push({ path: skillFile, name: entry.name })
+            results.push({ path: skillFile, name: entry.name, group, source })
           } catch { /* no SKILL.md */ }
         }
       }
@@ -170,6 +210,10 @@ export function registerAgentsHandler(manager: CoordinatorManager): void {
 
   // ── Issue-level overrides ────────────────────────────────────────
 
+  ipcMain.handle(IPC.GET_ISSUE_AGENTS, (_, projectId: string, issueNumber: number) => {
+    return manager.getAgentStore(projectId)?.listIssueAgentOverrides(issueNumber) ?? []
+  })
+
   ipcMain.handle(IPC.SET_ISSUE_AGENT, (_, projectId: string, issueNumber: number, stage: PipelineStage, agentId: number) => {
     const store = manager.getAgentStore(projectId)
     if (!store) throw new Error(`Project ${projectId} not found`)
@@ -181,6 +225,27 @@ export function registerAgentsHandler(manager: CoordinatorManager): void {
     const store = manager.getAgentStore(projectId)
     if (!store) throw new Error(`Project ${projectId} not found`)
     return store.deleteIssueAgentOverride(issueNumber, stage)
+  })
+
+  // ── Agent stage default skills ─────────────────────────────────
+
+  ipcMain.handle(IPC.GET_AGENT_STAGE_DEFAULT_SKILL, (_, projectId: string, agentId: number, stage: PipelineStage) => {
+    const store = manager.getAgentStore(projectId)
+    if (!store) throw new Error(`Project ${projectId} not found`)
+    return store.getAgentStageDefaultSkill(agentId, stage)
+  })
+
+  ipcMain.handle(IPC.SET_AGENT_STAGE_DEFAULT_SKILL, (_, projectId: string, agentId: number, stage: PipelineStage, skillPath: string) => {
+    const store = manager.getAgentStore(projectId)
+    if (!store) throw new Error(`Project ${projectId} not found`)
+    store.setAgentStageDefaultSkill(agentId, stage, skillPath)
+    return { ok: true }
+  })
+
+  ipcMain.handle(IPC.DELETE_AGENT_STAGE_DEFAULT_SKILL, (_, projectId: string, agentId: number, stage: PipelineStage) => {
+    const store = manager.getAgentStore(projectId)
+    if (!store) throw new Error(`Project ${projectId} not found`)
+    return store.deleteAgentStageDefaultSkill(agentId, stage)
   })
 
   // ── Skills ───────────────────────────────────────────────────────

@@ -64,6 +64,12 @@ interface IssueOverrideRow {
   agent_id: number;
 }
 
+interface StageDefaultSkillRow {
+  agent_id: number;
+  stage: string;
+  skill_path: string;
+}
+
 interface TableInfoRow {
   name: string;
 }
@@ -144,6 +150,13 @@ export class AgentStore {
           agent_id     INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
           PRIMARY KEY (issue_number, stage)
         );
+
+        CREATE TABLE IF NOT EXISTS agent_stage_default_skill (
+          agent_id   INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          stage      TEXT    NOT NULL,
+          skill_path TEXT    NOT NULL,
+          PRIMARY KEY (agent_id, stage)
+        );
       `);
     } else {
       this.db.exec(`
@@ -170,6 +183,13 @@ export class AgentStore {
           stage        TEXT    NOT NULL,
           agent_id     INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
           PRIMARY KEY (issue_number, stage)
+        );
+
+        CREATE TABLE IF NOT EXISTS agent_stage_default_skill (
+          agent_id   INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          stage      TEXT    NOT NULL,
+          skill_path TEXT    NOT NULL,
+          PRIMARY KEY (agent_id, stage)
         );
       `);
     }
@@ -368,6 +388,32 @@ export class AgentStore {
     const result = this.db
       .prepare("DELETE FROM issue_agent_override WHERE issue_number=? AND stage=?")
       .run(issueNumber, stage);
+    return result.changes > 0;
+  }
+
+  // ── stage default skills ──────────────────────────────────────────────────
+
+  getAgentStageDefaultSkill(agentId: number, stage: PipelineStage): string | null {
+    const row = this.db
+      .prepare("SELECT * FROM agent_stage_default_skill WHERE agent_id=? AND stage=?")
+      .get(agentId, stage) as StageDefaultSkillRow | undefined;
+    return row?.skill_path ?? null;
+  }
+
+  setAgentStageDefaultSkill(agentId: number, stage: PipelineStage, skillPath: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO agent_stage_default_skill (agent_id, stage, skill_path)
+         VALUES (?, ?, ?)
+         ON CONFLICT(agent_id, stage) DO UPDATE SET skill_path=excluded.skill_path`
+      )
+      .run(agentId, stage, skillPath);
+  }
+
+  deleteAgentStageDefaultSkill(agentId: number, stage: PipelineStage): boolean {
+    const result = this.db
+      .prepare("DELETE FROM agent_stage_default_skill WHERE agent_id=? AND stage=?")
+      .run(agentId, stage);
     return result.changes > 0;
   }
 

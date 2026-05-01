@@ -38,16 +38,25 @@ export const IPC = {
   SET_ISSUE_AGENT:   'potts:set-issue-agent',
   DELETE_ISSUE_AGENT: 'potts:delete-issue-agent',
 
+  // Agent stage default skills
+  GET_AGENT_STAGE_DEFAULT_SKILL: 'potts:get-agent-stage-default-skill',
+  SET_AGENT_STAGE_DEFAULT_SKILL: 'potts:set-agent-stage-default-skill',
+  DELETE_AGENT_STAGE_DEFAULT_SKILL: 'potts:delete-agent-stage-default-skill',
+
   // Skills
   LIST_SKILLS:       'potts:list-skills',
 
   ADD_PROJECT:       'potts:add-project',
   DELETE_PROJECT:    'potts:delete-project',
   TRIGGER_MANUAL_STEP: 'potts:trigger-manual-step',
+  ABORT_AGENT:       'potts:abort-agent',
+  CREATE_ISSUE:      'potts:create-issue',
+  CLOSE_ISSUE:       'potts:close-issue',
 
   // Push events (ipcMain → renderer via webContents.send)
   TICK:              'potts:tick',
   STAGE_CHANGED:     'potts:stage-changed',
+  AGENT_OUTPUT:      'potts:agent-output',
 } as const
 
 // ─── Data shapes ────────────────────────────────────────────────
@@ -72,6 +81,7 @@ export interface ProjectInfo {
 /** UI-facing issue shape — maps backend PipelineStage → simplified UI status */
 export interface IssueUI {
   number: number
+  nodeId: string
   title: string
   labels: string[]
   author: string
@@ -114,6 +124,13 @@ export interface DiffData {
   files: DiffFile[]
 }
 
+export interface AgentOutputEvent {
+  projectId: string
+  issueNumber: number
+  chunk: string
+  ts: number
+}
+
 export interface TaskRecord {
   id: number
   issueNumber: number
@@ -138,6 +155,20 @@ export interface ProjectSettings {
   githubOwner: string
   githubRepo: string
   githubToken: string   // masked on read: '••••••••' + last 4 chars
+}
+
+// ─── Create issue input ────────────────────────────────────────
+
+export interface CreateIssueInput {
+  title: string
+  body?: string
+  labels?: string[]
+}
+
+export interface CreateIssueResult {
+  ok: boolean
+  issue?: IssueUI
+  error?: string
 }
 
 // ─── Add project input ─────────────────────────────────────────
@@ -200,12 +231,28 @@ export interface IssueAgentOverrideUI {
   agentId: number
 }
 
+export interface AgentStageDefaultSkillUI {
+  agentId: number
+  stage: string
+  skillPath: string
+}
+
 export interface SkillInfo {
   path: string
   name: string
+  group: string   // plugin name, e.g. 'superpowers', 'github', 'document-skills'
+  source: string  // 'codex' | 'claude' | 'project'
 }
 
 // ─── Push event payloads ─────────────────────────────────────────
+
+export interface StageChangedEvent {
+  projectId: string
+  issueNumber: number
+  from: string
+  to: string
+  ts: number
+}
 
 export interface TickEvent {
   projectId: string

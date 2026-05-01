@@ -1,8 +1,11 @@
 import React, { useState, useCallback } from 'react'
-import type { IssueUI, ProjectInfo, AgentRole, AgentRoleConfig, AgentDefinitionUI, AgentDefinitionInput } from '../../../electron/ipc/ipc-types'
+import type { IssueUI, ProjectInfo, AgentRole, AgentRoleConfig, AgentDefinitionUI, AgentDefinitionInput, SkillInfo } from '../../../electron/ipc/ipc-types'
 import { Icon, Pill, Avatar, Topbar } from '../ui'
 import type { SimAgent, ActivityEvent } from '../../hooks/useSimulation'
-import { useSettings, useAgents, useAgentStore, useSkills, usePipelineConfig } from '../../hooks/useIpc'
+import { useSettings, useAgents, useSkills, usePipelineConfig, useAgentStore } from '../../hooks/useIpc'
+import { formatAgentModelDisplay } from './agent-model-display'
+import { CUSTOM_MODEL_VALUE, getCustomModelInputValue, getModelSelectValue } from './agent-model-selection'
+import { getSkillDisplayName } from './agent-skill-labels'
 
 // ── Activity Timeline ─────────────────────────────────────────────
 export const ActivityView = ({ activity, agents }: { activity: ActivityEvent[]; agents: SimAgent[] }) => {
@@ -47,32 +50,178 @@ export const ActivityView = ({ activity, agents }: { activity: ActivityEvent[]; 
 
 // ── Agents CRUD view ─────────────────────────────────────────────
 
-const ROLE_COLORS: Record<string, string> = {
-  developer:   'oklch(62% 0.16 265)',
-  reviewer:    'oklch(64% 0.14 25)',
-  fixer:       'oklch(60% 0.16 45)',
-  verifier:    'oklch(58% 0.14 155)',
-  brainstormer:'oklch(60% 0.17 210)',
-  designer:    'oklch(60% 0.17 335)',
-  planner:     'oklch(56% 0.19 290)',
-}
-
 const ALL_ROLES = ['developer', 'reviewer', 'fixer', 'verifier', 'brainstormer', 'designer', 'planner'] as const
 
 const ALL_BACKENDS = ['claude', 'codex', 'opencode'] as const
 type Backend = typeof ALL_BACKENDS[number]
 
 const BACKEND_MODELS: Record<Backend, string[]> = {
-  claude:   ['claude-opus-4-7', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
-  codex:    [],
-  opencode: ['claude-opus-4-7', 'claude-sonnet-4-6', 'gpt-4o', 'o3', 'gemini-2.5-pro'],
+  claude: [
+    'claude-sonnet-4-6',
+    'claude-opus-4-7',
+    'claude-haiku-4-5',
+  ],
+  codex: [
+    'gpt-5.5',
+    'gpt-5.4',
+    'gpt-5.4-mini',
+    'gpt-5.3-codex',
+    'gpt-5.2',
+  ],
+  opencode: [
+    'opencode/big-pickle',
+    'opencode/gpt-5-nano',
+    'opencode/hy3-preview-free',
+    'opencode/minimax-m2.5-free',
+    'opencode/nemotron-3-super-free',
+    'alibaba/qvq-max',
+    'alibaba/qwen-flash',
+    'alibaba/qwen-max',
+    'alibaba/qwen-mt-plus',
+    'alibaba/qwen-mt-turbo',
+    'alibaba/qwen-omni-turbo',
+    'alibaba/qwen-omni-turbo-realtime',
+    'alibaba/qwen-plus',
+    'alibaba/qwen-plus-character-ja',
+    'alibaba/qwen-turbo',
+    'alibaba/qwen-vl-max',
+    'alibaba/qwen-vl-ocr',
+    'alibaba/qwen-vl-plus',
+    'alibaba/qwen2-5-14b-instruct',
+    'alibaba/qwen2-5-32b-instruct',
+    'alibaba/qwen2-5-72b-instruct',
+    'alibaba/qwen2-5-7b-instruct',
+    'alibaba/qwen2-5-omni-7b',
+    'alibaba/qwen2-5-vl-72b-instruct',
+    'alibaba/qwen2-5-vl-7b-instruct',
+    'alibaba/qwen3-14b',
+    'alibaba/qwen3-235b-a22b',
+    'alibaba/qwen3-32b',
+    'alibaba/qwen3-8b',
+    'alibaba/qwen3-asr-flash',
+    'alibaba/qwen3-coder-30b-a3b-instruct',
+    'alibaba/qwen3-coder-480b-a35b-instruct',
+    'alibaba/qwen3-coder-flash',
+    'alibaba/qwen3-coder-plus',
+    'alibaba/qwen3-livetranslate-flash-realtime',
+    'alibaba/qwen3-max',
+    'alibaba/qwen3-next-80b-a3b-instruct',
+    'alibaba/qwen3-next-80b-a3b-thinking',
+    'alibaba/qwen3-omni-flash',
+    'alibaba/qwen3-omni-flash-realtime',
+    'alibaba/qwen3-vl-235b-a22b',
+    'alibaba/qwen3-vl-30b-a3b',
+    'alibaba/qwen3-vl-plus',
+    'alibaba/qwen3.5-122b-a10b',
+    'alibaba/qwen3.5-27b',
+    'alibaba/qwen3.5-35b-a3b',
+    'alibaba/qwen3.5-397b-a17b',
+    'alibaba/qwen3.5-plus',
+    'alibaba/qwen3.6-27b',
+    'alibaba/qwen3.6-35b-a3b',
+    'alibaba/qwen3.6-plus',
+    'alibaba/qwq-plus',
+    'bailian-coding-plan/glm-4.7',
+    'bailian-coding-plan/glm-5',
+    'bailian-coding-plan/kimi-k2.5',
+    'bailian-coding-plan/MiniMax-M2.5',
+    'bailian-coding-plan/qwen3-coder-next',
+    'bailian-coding-plan/qwen3-coder-plus',
+    'bailian-coding-plan/qwen3-max-2026-01-23',
+    'bailian-coding-plan/qwen3.5-plus',
+    'bailian-coding-plan/qwen3.6-plus',
+    'github-copilot/claude-haiku-4.5',
+    'github-copilot/claude-opus-4.5',
+    'github-copilot/claude-opus-4.6',
+    'github-copilot/claude-opus-4.7',
+    'github-copilot/claude-opus-41',
+    'github-copilot/claude-sonnet-4',
+    'github-copilot/claude-sonnet-4.5',
+    'github-copilot/claude-sonnet-4.6',
+    'github-copilot/gemini-2.5-pro',
+    'github-copilot/gemini-3-flash-preview',
+    'github-copilot/gemini-3-pro-preview',
+    'github-copilot/gemini-3.1-pro-preview',
+    'github-copilot/gpt-4.1',
+    'github-copilot/gpt-4o',
+    'github-copilot/gpt-5',
+    'github-copilot/gpt-5-mini',
+    'github-copilot/gpt-5.1',
+    'github-copilot/gpt-5.1-codex',
+    'github-copilot/gpt-5.1-codex-max',
+    'github-copilot/gpt-5.1-codex-mini',
+    'github-copilot/gpt-5.2',
+    'github-copilot/gpt-5.2-codex',
+    'github-copilot/gpt-5.3-codex',
+    'github-copilot/gpt-5.4',
+    'github-copilot/gpt-5.4-mini',
+    'github-copilot/gpt-5.5',
+    'github-copilot/grok-code-fast-1',
+    'github-models/ai21-labs/ai21-jamba-1.5-large',
+    'github-models/ai21-labs/ai21-jamba-1.5-mini',
+    'github-models/cohere/cohere-command-a',
+    'github-models/cohere/cohere-command-r',
+    'github-models/cohere/cohere-command-r-08-2024',
+    'github-models/cohere/cohere-command-r-plus',
+    'github-models/cohere/cohere-command-r-plus-08-2024',
+    'github-models/core42/jais-30b-chat',
+    'github-models/deepseek/deepseek-r1',
+    'github-models/deepseek/deepseek-r1-0528',
+    'github-models/deepseek/deepseek-v3-0324',
+    'github-models/meta/llama-3.2-11b-vision-instruct',
+    'github-models/meta/llama-3.2-90b-vision-instruct',
+    'github-models/meta/llama-3.3-70b-instruct',
+    'github-models/meta/llama-4-maverick-17b-128e-instruct-fp8',
+    'github-models/meta/llama-4-scout-17b-16e-instruct',
+    'github-models/meta/meta-llama-3-70b-instruct',
+    'github-models/meta/meta-llama-3-8b-instruct',
+    'github-models/meta/meta-llama-3.1-405b-instruct',
+    'github-models/meta/meta-llama-3.1-70b-instruct',
+    'github-models/meta/meta-llama-3.1-8b-instruct',
+    'github-models/microsoft/mai-ds-r1',
+    'github-models/microsoft/phi-3-medium-128k-instruct',
+    'github-models/microsoft/phi-3-medium-4k-instruct',
+    'github-models/microsoft/phi-3-mini-128k-instruct',
+    'github-models/microsoft/phi-3-mini-4k-instruct',
+    'github-models/microsoft/phi-3-small-128k-instruct',
+    'github-models/microsoft/phi-3-small-8k-instruct',
+    'github-models/microsoft/phi-3.5-mini-instruct',
+    'github-models/microsoft/phi-3.5-moe-instruct',
+    'github-models/microsoft/phi-3.5-vision-instruct',
+    'github-models/microsoft/phi-4',
+    'github-models/microsoft/phi-4-mini-instruct',
+    'github-models/microsoft/phi-4-mini-reasoning',
+    'github-models/microsoft/phi-4-multimodal-instruct',
+    'github-models/microsoft/phi-4-reasoning',
+    'github-models/mistral-ai/codestral-2501',
+    'github-models/mistral-ai/ministral-3b',
+    'github-models/mistral-ai/mistral-large-2411',
+    'github-models/mistral-ai/mistral-medium-2505',
+    'github-models/mistral-ai/mistral-nemo',
+    'github-models/mistral-ai/mistral-small-2503',
+    'github-models/openai/gpt-4.1',
+    'github-models/openai/gpt-4.1-mini',
+    'github-models/openai/gpt-4.1-nano',
+    'github-models/openai/gpt-4o',
+    'github-models/openai/gpt-4o-mini',
+    'github-models/openai/o1',
+    'github-models/openai/o1-mini',
+    'github-models/openai/o1-preview',
+    'github-models/openai/o3',
+    'github-models/openai/o3-mini',
+    'github-models/openai/o4-mini',
+    'github-models/xai/grok-3',
+    'github-models/xai/grok-3-mini',
+  ],
 }
 
 const BACKEND_COMMANDS: Record<Backend, (model?: string) => string> = {
   claude:   (m?) => m
     ? `claude --dangerously-skip-permissions --model ${m} -p "$AGENT_PROMPT"`
     : `claude --dangerously-skip-permissions -p "$AGENT_PROMPT"`,
-  codex:    ()  => `codex exec --ignore-user-config --ignore-rules --full-auto "$AGENT_PROMPT"`,
+  codex:    (m?) => m
+    ? `codex exec --ignore-user-config --ignore-rules --full-auto --model ${m} "$AGENT_PROMPT"`
+    : `codex exec --ignore-user-config --ignore-rules --full-auto "$AGENT_PROMPT"`,
   opencode: (m?) => m
     ? `opencode run --dangerously-skip-permissions --model ${m} "$AGENT_PROMPT"`
     : `opencode run --dangerously-skip-permissions "$AGENT_PROMPT"`,
@@ -80,23 +229,43 @@ const BACKEND_COMMANDS: Record<Backend, (model?: string) => string> = {
 
 interface AgentModalProps {
   agent?: AgentDefinitionUI
-  skills: { path: string; name: string }[]
-  onSave: (input: AgentDefinitionInput) => void
+  skills: SkillInfo[]
+  stageDefaults: Record<string, string>
+  onSave: (input: AgentDefinitionInput, stageDefaults: Record<string, string>) => void
   onClose: () => void
 }
 
-function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
+function AgentModal({ agent, skills, stageDefaults: initialStageDefaults, onSave, onClose }: AgentModalProps) {
   const [name, setName] = useState(agent?.name ?? '')
   const [role, setRole] = useState<string>(agent?.role ?? 'developer')
   const [prompt, setPrompt] = useState(agent?.prompt ?? '')
   const [backend, setBackend] = useState<Backend>((agent?.backend as Backend) ?? 'codex')
   const [model, setModel] = useState<string>(agent?.model ?? BACKEND_MODELS[(agent?.backend as Backend) ?? 'codex'][0] ?? '')
   const [selectedSkills, setSelectedSkills] = useState<string[]>(agent?.skills ?? [])
+  const [stageDefaults, setStageDefaults] = useState<Record<string, string>>(initialStageDefaults)
 
   const handleBackendChange = (b: Backend) => {
     setBackend(b)
     setModel(BACKEND_MODELS[b][0] ?? '')
   }
+
+  const modelOptions = BACKEND_MODELS[backend]
+  const modelSelectValue = getModelSelectValue(model, modelOptions)
+  const customModelValue = getCustomModelInputValue(model, modelOptions)
+
+  const handleModelChange = (value: string) => {
+    if (value === CUSTOM_MODEL_VALUE) {
+      setModel((current) => modelOptions.includes(current) ? '' : current)
+      return
+    }
+    setModel(value)
+  }
+
+  const visibleSkills = skills.filter((s) => {
+    if (s.source === 'project') return true
+    if (backend === 'codex') return s.source === 'codex'
+    return s.source === 'claude' // claude + opencode
+  })
 
   const toggleSkill = (path: string) =>
     setSelectedSkills((prev) => prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path])
@@ -108,195 +277,284 @@ function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
       role: role as AgentDefinitionUI['role'],
       prompt: prompt.trim() || null,
       backend,
-      model: model || null,
+      model: model.trim() || null,
       skills: selectedSkills,
-    })
+    }, stageDefaults)
   }
 
   const previewCommand = BACKEND_COMMANDS[backend](model || undefined)
-  const showModel = BACKEND_MODELS[backend].length > 0
+  const showModel = true
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-panel" onClick={(e) => e.stopPropagation()} style={{ width: 480, maxHeight: '80vh', display: 'flex', flexDirection: 'column' }}>
-        <div className="modal-header">
-          <span className="modal-title">{agent ? 'Edit agent' : 'New agent'}</span>
-          <button className="modal-close icon-btn" onClick={onClose}><Icon name="x" size={14} /></button>
-        </div>
-        <div className="modal-form" style={{ overflowY: 'auto' }}>
-          <div className="modal-fields">
-            <label>
-              <span>Name</span>
-              <input
-                value={name}
-                placeholder="e.g. senior-reviewer"
-                onChange={(e) => setName(e.target.value)}
-                autoFocus
-              />
-            </label>
-            <label>
-              <span>Role</span>
-              <select
-                value={role}
-                style={{ padding: '7px 10px', border: '1px solid var(--line-2)', borderRadius: 6, background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 13, fontFamily: 'inherit', outline: 'none' }}
-                onChange={(e) => setRole(e.target.value)}
-              >
-                {ALL_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+    <div className="modal-backdrop" onClick={onClose}>
+      <form className="modal agent-modal" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); handleSave() }}>
+        <header className="modal-head">
+          <h3>{agent ? 'Edit agent' : 'Add agent'}</h3>
+          <button type="button" className="modal-close" onClick={onClose}><Icon name="x" size={14} /></button>
+        </header>
+        <div className="modal-body">
+          <div className="modal-row">
+            <label>Name</label>
+            <input
+              value={name}
+              placeholder="e.g. Bashir"
+              onChange={(e) => setName(e.target.value)}
+              autoFocus
+            />
+          </div>
+
+          <div className="modal-row">
+            <label>Role</label>
+            <select value={role} onChange={(e) => setRole(e.target.value)}>
+              {ALL_ROLES.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </div>
+
+          <div className="modal-row">
+            <label>Tool</label>
+            <select value={backend} onChange={(e) => handleBackendChange(e.target.value as Backend)}>
+              {ALL_BACKENDS.map((b) => <option key={b} value={b}>{b}</option>)}
+            </select>
+          </div>
+
+          {showModel && (
+            <div className="modal-row">
+              <label>Model</label>
+              <select value={modelSelectValue} onChange={(e) => handleModelChange(e.target.value)}>
+                {modelOptions.map((m) => <option key={m} value={m}>{formatAgentModelDisplay(m)}</option>)}
+                <option value={CUSTOM_MODEL_VALUE}>Custom model…</option>
               </select>
-            </label>
-            <label>
-              <span>Tool</span>
-              <select
-                value={backend}
-                style={{ padding: '7px 10px', border: '1px solid var(--line-2)', borderRadius: 6, background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 13, fontFamily: 'inherit', outline: 'none' }}
-                onChange={(e) => handleBackendChange(e.target.value as Backend)}
-              >
-                {ALL_BACKENDS.map((b) => <option key={b} value={b}>{b}</option>)}
-              </select>
-            </label>
-            {showModel && (
-              <label>
-                <span>Model</span>
-                <select
-                  value={model}
-                  style={{ padding: '7px 10px', border: '1px solid var(--line-2)', borderRadius: 6, background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 13, fontFamily: 'inherit', outline: 'none' }}
-                  onChange={(e) => setModel(e.target.value)}
-                >
-                  {BACKEND_MODELS[backend].map((m) => <option key={m} value={m}>{m}</option>)}
-                </select>
-              </label>
-            )}
-            <div>
-              <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--text-2)', display: 'block', marginBottom: 6 }}>Command</span>
-              <div style={{
-                padding: '7px 10px', borderRadius: 6, border: '1px solid var(--line-2)',
-                background: 'var(--surface-1)', color: 'var(--text-3)',
-                fontSize: 11.5, fontFamily: 'var(--font-mono)', wordBreak: 'break-all',
-                lineHeight: 1.5,
-              }}>
-                {previewCommand}
-              </div>
             </div>
-            <label>
-              <span>System prompt <span style={{ fontWeight: 400, color: 'var(--text-3)', fontSize: 11.5 }}>(optional prefix)</span></span>
-              <textarea
-                value={prompt}
-                rows={4}
-                placeholder="Injected before every task prompt"
-                style={{ padding: '7px 10px', border: '1px solid var(--line-2)', borderRadius: 6, background: 'var(--surface-2)', color: 'var(--text-1)', fontSize: 13, resize: 'vertical', outline: 'none', fontFamily: 'inherit' }}
-                onChange={(e) => setPrompt(e.target.value)}
+          )}
+
+          {showModel && modelSelectValue === CUSTOM_MODEL_VALUE && (
+            <div className="modal-row">
+              <label>Custom model</label>
+              <input
+                value={customModelValue}
+                placeholder="e.g. gpt-5.1"
+                onChange={(e) => setModel(e.target.value)}
               />
-            </label>
-            {skills.length > 0 && (
-              <div>
-                <span style={{ fontSize: 12.5, fontWeight: 500, color: 'var(--text-2)', display: 'block', marginBottom: 8 }}>Skills</span>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {skills.map((s) => {
-                    const active = selectedSkills.includes(s.path)
-                    return (
-                      <button
-                        key={s.path}
-                        onClick={() => toggleSkill(s.path)}
-                        style={{
-                          padding: '3px 10px', borderRadius: 999, fontSize: 11.5,
-                          border: `1px solid ${active ? 'var(--accent)' : 'var(--line-2)'}`,
-                          background: active ? 'color-mix(in oklch, var(--accent) 15%, transparent)' : 'transparent',
-                          color: active ? 'var(--accent)' : 'var(--text-2)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        {s.name}
-                      </button>
-                    )
-                  })}
+            </div>
+          )}
+
+          <div className="modal-row">
+            <label>Command</label>
+            <div className="agent-command-preview">{previewCommand}</div>
+          </div>
+
+          <div className="modal-row">
+            <label>System prompt</label>
+            <textarea
+              value={prompt}
+              rows={3}
+              placeholder="A short note about how this agent works"
+              onChange={(e) => setPrompt(e.target.value)}
+            />
+          </div>
+
+          {visibleSkills.length > 0 && (() => {
+            const groups = visibleSkills.reduce<Record<string, typeof visibleSkills>>((acc, s) => {
+              ;(acc[s.group] ??= []).push(s)
+              return acc
+            }, {})
+            return (
+              <div className="modal-row">
+                <label>Skills</label>
+                <div className="agent-modal-skills">
+                  {Object.entries(groups).map(([group, items]) => (
+                    <div key={group} className="agent-modal-skill-group">
+                      <div className="agent-modal-skill-group-label">{group}</div>
+                      {items.map((s) => {
+                        const active = selectedSkills.includes(s.path)
+                        return (
+                          <button
+                            key={s.path}
+                            type="button"
+                            className={`agent-modal-skill ${active ? 'on' : ''}`}
+                            onClick={() => toggleSkill(s.path)}
+                          >
+                            {s.name}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ))}
                 </div>
               </div>
-            )}
-          </div>
-          <div className="modal-actions">
-            <button className="btn" onClick={onClose}>取消</button>
-            <button className="btn btn-primary" onClick={handleSave} disabled={!name.trim()}>
-              {agent ? '保存' : '创建'}
-            </button>
+            )
+          })()}
+
+          <div className="modal-row">
+            <label>Stage default skills</label>
+            <div className="agent-modal-skills" style={{ gap: 8 }}>
+              {['dev', 'review', 'fix'].map((stage) => (
+                <div key={stage} className="agent-modal-skill-group">
+                  <div className="agent-modal-skill-group-label">{stage}</div>
+                  <select
+                    value={stageDefaults[stage] ?? ''}
+                    onChange={(e) => setStageDefaults((prev) => ({ ...prev, [stage]: e.target.value }))}
+                  >
+                    <option value="">(none)</option>
+                    {selectedSkills.map((path) => (
+                      <option key={`${stage}-${path}`} value={path}>{getSkillDisplayName(path, skills)}</option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
-      </div>
+        <footer className="modal-foot">
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button type="submit" className="btn btn-primary" disabled={!name.trim()}>
+            <Icon name={agent ? 'check' : 'plus'} size={12} /> {agent ? 'Save agent' : 'Add agent'}
+          </button>
+        </footer>
+      </form>
     </div>
   )
 }
 
 export const AgentsView = ({
-  agents: _simAgents,
-  issues: _issues,
   projectId,
+  agents: simAgents,
+  issues,
+  storedAgents,
+  loading,
+  createAgent,
+  updateAgent,
+  removeAgent,
 }: {
+  projectId: string
   agents: SimAgent[]
   issues: IssueUI[]
-  projectId: string | null
+  storedAgents: AgentDefinitionUI[]
+  loading: boolean
+  createAgent: (input: AgentDefinitionInput) => Promise<AgentDefinitionUI>
+  updateAgent: (id: number, patch: Partial<AgentDefinitionInput>) => Promise<AgentDefinitionUI | null>
+  removeAgent: (id: number) => Promise<boolean>
 }) => {
-  const { agents, loading, create, update, remove } = useAgentStore(projectId)
   const skills = useSkills()
   const [editing, setEditing] = useState<AgentDefinitionUI | null | 'new'>(null)
+  const [editingStageDefaults, setEditingStageDefaults] = useState<Record<string, string>>({ dev: '', review: '', fix: '' })
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
 
-  const handleSave = useCallback(async (input: AgentDefinitionInput) => {
-    if (editing === 'new') {
-      await create(input)
-    } else if (editing) {
-      await update(editing.id, input)
+  const loadStageDefaults = useCallback(async (agentId: number | null) => {
+    if (!isElectron || agentId == null) {
+      setEditingStageDefaults({ dev: '', review: '', fix: '' })
+      return
     }
+
+    const [dev, review, fix] = await Promise.all([
+      window.potts.getAgentStageDefaultSkill(projectId, agentId, 'dev').catch(() => null),
+      window.potts.getAgentStageDefaultSkill(projectId, agentId, 'review').catch(() => null),
+      window.potts.getAgentStageDefaultSkill(projectId, agentId, 'fix').catch(() => null),
+    ])
+
+    setEditingStageDefaults({
+      dev: dev ?? '',
+      review: review ?? '',
+      fix: fix ?? '',
+    })
+  }, [projectId])
+
+  const openCreate = useCallback(() => {
+    setEditingStageDefaults({ dev: '', review: '', fix: '' })
+    setEditing('new')
+  }, [])
+
+  const openEdit = useCallback(async (agent: AgentDefinitionUI) => {
+    await loadStageDefaults(agent.id)
+    setEditing(agent)
+  }, [loadStageDefaults])
+
+  const handleSave = useCallback(async (input: AgentDefinitionInput, stageDefaults: Record<string, string>) => {
+    let savedAgent: AgentDefinitionUI | null = null
+    if (editing === 'new') {
+      savedAgent = await createAgent(input)
+    } else if (editing) {
+      savedAgent = await updateAgent(editing.id, input)
+    }
+
+    if (isElectron && savedAgent) {
+      for (const stage of ['dev', 'review', 'fix']) {
+        const value = (stageDefaults[stage] ?? '').trim()
+        if (value) {
+          await window.potts.setAgentStageDefaultSkill(projectId, savedAgent.id, stage, value)
+        } else {
+          await window.potts.deleteAgentStageDefaultSkill(projectId, savedAgent.id, stage)
+        }
+      }
+    }
+
     setEditing(null)
-  }, [editing, create, update])
+  }, [editing, createAgent, updateAgent, projectId])
 
   const handleDelete = useCallback(async (id: number) => {
-    await remove(id)
+    await removeAgent(id)
     setConfirmDelete(null)
-  }, [remove])
+  }, [removeAgent])
 
   return (
     <div className="view view-agents">
       <Topbar
         title="Agents"
-        subtitle={`${agents.length} agent${agents.length !== 1 ? 's' : ''} · SQLite-backed CRUD`}
+        subtitle={`${storedAgents.length} configured · ${simAgents.filter((a) => a.busy).length} working now`}
         actions={
-          <button className="btn btn-primary" style={{ fontSize: 11, padding: '4px 12px' }} onClick={() => setEditing('new')}>
-            + New agent
+          <button className="btn btn-primary btn-sm" onClick={openCreate}>
+            <Icon name="plus" size={13} /> Add agent
           </button>
         }
       />
 
       {loading && <div className="muted-text" style={{ padding: 24 }}>Loading…</div>}
 
-      {!loading && agents.length === 0 && (
+      {!loading && storedAgents.length === 0 && (
         <div className="muted-text" style={{ padding: 32, textAlign: 'center' }}>
           No agents yet — create one to assign custom commands, prompts, and skills.
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12, padding: '16px 20px' }}>
-        {agents.map((agent) => {
-          const color = ROLE_COLORS[agent.role] ?? 'oklch(60% 0.1 250)'
+      <div className="agents-grid">
+        {storedAgents.map((agent) => {
+          const sim = simAgents.find((a) => a.name === agent.name || a.short === agent.name || a.id === String(agent.id))
+          const current = sim?.currentIssue ? issues.find((i) => i.number === sim.currentIssue) : null
+          const displayModel = formatAgentModelDisplay(agent.model)
+          const persona = agent.prompt?.trim() || `${agent.name} handles ${agent.role} work through ${agent.backend}${agent.model ? ` · ${displayModel}` : ''}.`
           return (
-            <div key={agent.id} className="agent-card" style={{ border: '1px solid var(--line-1)', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 36, height: 36, borderRadius: '50%', background: color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'white', fontWeight: 700, fontSize: 15, flexShrink: 0 }}>
-                  {agent.name[0].toUpperCase()}
+            <div key={agent.id} className="agent-card">
+              <div className="agent-card-head">
+                <Avatar agent={{ name: agent.name, avatar: agent.name[0]?.toUpperCase() ?? '?' }} size={42} />
+                <div className="agent-card-titles">
+                  <div className="agent-card-name">{agent.name}</div>
+                  <div className="agent-card-role">{agent.role}</div>
                 </div>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontWeight: 600, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{agent.name}</div>
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10, opacity: 0.55 }}>{agent.role}</div>
-                </div>
-                <div style={{ display: 'flex', gap: 4 }}>
-                  <button className="btn" style={{ padding: '2px 7px', fontSize: 11 }} onClick={() => setEditing(agent)}>Edit</button>
-                  <button className="btn" style={{ padding: '2px 7px', fontSize: 11, color: 'var(--red)' }} onClick={() => setConfirmDelete(agent.id)}>Del</button>
+                <div className={`agent-status ${sim?.busy ? 'busy' : 'idle'}`}>
+                  <span className="agent-status-dot" />
+                  {sim?.busy ? 'Working' : 'Idle'}
                 </div>
               </div>
-              {agent.command && <div style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5, opacity: 0.6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>⌥ {agent.command}</div>}
-              {agent.skills.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-                  {agent.skills.map((s) => <Pill key={s} tone="neutral" style={{ fontSize: 10 }}>{s.split('/').pop()}</Pill>)}
+
+              <p className="agent-persona">{persona}</p>
+
+              <div className="agent-card-meta">
+                <div><span className="muted-text">Tool</span><code>{agent.backend}</code></div>
+                <div><span className="muted-text">Model</span><code>{displayModel}</code></div>
+                {current && <div><span className="muted-text">Current</span><span>#{current.number} {current.title.slice(0, 28)}{current.title.length > 28 ? '…' : ''}</span></div>}
+                <div>
+                  <span className="muted-text">Skills</span>
+                  <div className="agent-skill-chips">
+                    {agent.skills.length > 0
+                      ? agent.skills.map((s) => <span key={s} className="agent-skill-chip">{getSkillDisplayName(s, skills)}</span>)
+                      : <span className="muted-text">none</span>}
+                  </div>
                 </div>
-              )}
+                <div className="agent-card-actions">
+                  <button className="agent-inline-edit-btn" onClick={() => openEdit(agent)}>Edit</button>
+                  <button className="agent-inline-edit-btn agent-inline-delete-btn" onClick={() => setConfirmDelete(agent.id)}>Delete</button>
+                </div>
+              </div>
             </div>
           )
         })}
@@ -306,6 +564,7 @@ export const AgentsView = ({
         <AgentModal
           agent={editing === 'new' ? undefined : editing}
           skills={skills}
+          stageDefaults={editingStageDefaults}
           onSave={handleSave}
           onClose={() => setEditing(null)}
         />
@@ -425,7 +684,7 @@ export const SettingsView = ({ project }: { project: ProjectInfo }) => {
     if (res.ok) { setSaved(true); setTimeout(() => setSaved(false), 2000) }
   }
 
-  const PIPELINE_STAGES = ['brainstorm', 'design', 'plan', 'dev', 'review_1', 'review_2', 'review_3', 'fix_1', 'fix_2', 'fix_3', 'verify']
+  const PIPELINE_STAGES = ['brainstorm', 'design', 'plan', 'dev', 'review', 'fix', 'blocked', 'done']
 
   return (
     <div className="view view-settings">

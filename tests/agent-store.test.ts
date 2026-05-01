@@ -278,3 +278,36 @@ describe("AgentStore — resolveAgent", () => {
     expect(store.resolveAgent(7, "dev", "developer")!.id).toBe(override.id);
   });
 });
+
+describe("AgentStore — stage default skills", () => {
+  it("starts with no stage default skill", () => {
+    expect(store.getAgentStageDefaultSkill(1, "dev")).toBeNull();
+  });
+
+  it("sets and reads stage default skill", () => {
+    const agent = store.createAgent({
+      name: "dev-stage-default",
+      role: "developer",
+      prompt: null,
+      backend: "codex",
+      model: null,
+      skills: ["/a.md", "/b.md"],
+    });
+    store.setAgentStageDefaultSkill(agent.id, "dev", "/b.md");
+    expect(store.getAgentStageDefaultSkill(agent.id, "dev")).toBe("/b.md");
+  });
+
+  it("deletes stage default skill", () => {
+    const agent = store.createAgent({
+      name: "dev-stage-delete",
+      role: "developer",
+      prompt: null,
+      backend: "codex",
+      model: null,
+      skills: ["/a.md"],
+    });
+    store.setAgentStageDefaultSkill(agent.id, "dev", "/a.md");
+    expect(store.deleteAgentStageDefaultSkill(agent.id, "dev")).toBe(true);
+    expect(store.getAgentStageDefaultSkill(agent.id, "dev")).toBeNull();
+  });
+});

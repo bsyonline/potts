@@ -16,7 +16,7 @@ import { findActiveIssue, listOpenIssues, pickNextTodoIssue, setPipelineStage } 
 import { ensurePullRequest, findMergedPullRequest, findOpenPullRequest, mergePullRequest } from "./github/pulls.js";
 import { readPipelineStage } from "./github/labels.js";
 import { roleForStage, transition } from "./pipeline/state-machine.js";
-import { runAgent } from "./runner/agent-runner.js";
+import { runAgent, runAgentAbortable, type AbortableAgentRun } from "./runner/agent-runner.js";
 import { buildPrompt } from "./runner/prompts.js";
 import { parseSignal } from "./signals/parser.js";
 import type { PipelineStage } from "./types.js";
@@ -27,8 +27,20 @@ function isFixingStage(stage: PipelineStage): boolean {
   return stage === "fix";
 }
 
+interface RunningAgentProcess {
+  issueNumber: number;
+  abort: () => void;
+}
+
+interface ManualTriggerOptions {
+  skillPath?: string;
+}
+
+const AGENT_ABORT_SENTINEL = "[potts:agent-aborted]";
+
 export class Coordinator {
   private readonly taskStore: TaskStore;
+  private runningAgent: RunningAgentProcess | null = null;
 
   constructor(
     private readonly config: AppConfig,
@@ -61,9 +73,9 @@ export class Coordinator {
         labels: nextIssue.labels
       });
 
-      checkoutBaseBranch(this.config);
+      await checkoutBaseBranch(this.config);
       const branch = issueBranchName(nextIssue);
-      ensureBranch(this.config, branch);
+      await ensureBranch(this.config, branch);
 
       await setPipelineStage(client, this.config, nextIssue, "dev");
       await addIssueComment(
@@ -84,7 +96,7 @@ export class Coordinator {
     await this.runActiveIssue(client, activeIssue);
   }
 
-  private async runActiveIssue(client: Octokit, activeIssue: any): Promise<void> {
+  private async runActiveIssue(client: Octokit, activeIssue: any, options?: ManualTriggerOptions): Promise<void> {
     const stage = readPipelineStage(activeIssue.labels) as PipelineStage | null;
     if (!stage) return;
 
@@ -97,35 +109,37 @@ export class Coordinator {
     console.log("runActiveIssue: running agent", { issueNumber: activeIssue.number, stage, role });
 
     const branch = issueBranchName(activeIssue);
-    ensureBranch(this.config, branch);
+    await ensureBranch(this.config, branch);
 
     // Guard: if a merged PR already exists for this branch AND the branch has
     // commits ahead of base, the work is done — auto-advance to 'done'.
-    // Skip the guard when the branch is freshly created (no commits yet) to avoid
-    // falsely resolving issues against stale PRs from a previous run.
-    try {
-      const baseBranch = this.config.baseBranch ?? "main";
-      const branchHasWork = isBranchAheadOfBase(this.config, branch, baseBranch);
-      if (branchHasWork) {
-        const mergedPr = await findMergedPullRequest(client, this.config, branch);
-        if (mergedPr) {
-          console.log("runActiveIssue: branch already merged, auto-advancing to done", {
-            issueNumber: activeIssue.number,
-            branch,
-            prNumber: mergedPr.number,
-          });
-          await addIssueComment(
-            client, this.config, activeIssue,
-            `Auto-resolved: PR #${mergedPr.number} was already merged into \`${this.config.baseBranch}\`. Marking as done.`
-          );
-          await setPipelineStage(client, this.config, activeIssue, "done");
-          checkoutBaseBranch(this.config);
-          this.onEvent?.({ type: "stage-changed", issueNumber: activeIssue.number, from: stage, to: "done", summary: `PR #${mergedPr.number} already merged` });
-          return;
+    // Restrict this to review/fix stages so restart from dev doesn't jump
+    // straight to done because of stale merged branch history.
+    if (stage === "review" || stage === "fix") {
+      try {
+        const baseBranch = this.config.baseBranch ?? "main";
+        const branchHasWork = await isBranchAheadOfBase(this.config, branch, baseBranch);
+        if (branchHasWork) {
+          const mergedPr = await findMergedPullRequest(client, this.config, branch);
+          if (mergedPr) {
+            console.log("runActiveIssue: branch already merged, auto-advancing to done", {
+              issueNumber: activeIssue.number,
+              branch,
+              prNumber: mergedPr.number,
+            });
+            await addIssueComment(
+              client, this.config, activeIssue,
+              `Auto-resolved: PR #${mergedPr.number} was already merged into \`${this.config.baseBranch}\`. Marking as done.`
+            );
+            await setPipelineStage(client, this.config, activeIssue, "done");
+            await checkoutBaseBranch(this.config);
+            this.onEvent?.({ type: "stage-changed", issueNumber: activeIssue.number, from: stage, to: "done", summary: `PR #${mergedPr.number} already merged` });
+            return;
+          }
         }
+      } catch {
+        // Non-fatal: if the check fails, continue with normal processing
       }
-    } catch {
-      // Non-fatal: if the check fails, continue with normal processing
     }
 
     // Build extra context: PR link + review/fix history for relevant stages
@@ -167,12 +181,34 @@ export class Coordinator {
     const attempt = this.taskStore.nextAttempt(activeIssue.number, stage, role);
     const task = this.taskStore.createRunningTask(activeIssue.number, stage, role, attempt);
     const agent = this.agentStore?.resolveAgent(activeIssue.number, stage, role) ?? undefined;
+    const stageDefaultSkill = agent ? this.agentStore?.getAgentStageDefaultSkill(agent.id, stage) : null;
     const prompt = buildPrompt(role, stage, activeIssue, extraContext);
 
     let signal;
     try {
-      const output = await runAgent(this.config, stage, prompt, agent);
-      signal = parseSignal(output);
+      const onChunk = this.onEvent
+        ? (chunk: string) => this.onEvent!({ type: "agent-output", issueNumber: activeIssue.number, chunk })
+        : undefined;
+      
+      // Create abortable agent run and track it
+      const agentRun = runAgentAbortable(this.config, stage, prompt, agent, onChunk, {
+        manualOverrideSkill: options?.skillPath,
+        stageDefaultSkill,
+      });
+      this.runningAgent = {
+        issueNumber: activeIssue.number,
+        abort: () => agentRun.abort()
+      };
+      
+      try {
+        const output = await agentRun.result;
+        signal = parseSignal(output);
+      } finally {
+        // Clear the running agent reference
+        if (this.runningAgent?.issueNumber === activeIssue.number) {
+          this.runningAgent = null;
+        }
+      }
 
       if (signal.type === "BLOCKED") {
         this.taskStore.markBlocked(task.id, signal, stage);
@@ -185,8 +221,8 @@ export class Coordinator {
               ? `feat(issue-${activeIssue.number}): ${activeIssue.title}`
               : `fix(issue-${activeIssue.number}): address review feedback`;
 
-          commitAllChanges(this.config, commitMessage);
-          pushBranch(this.config, branch);
+          await commitAllChanges(this.config, commitMessage);
+          await pushBranch(this.config, branch);
           await ensurePullRequest(client, this.config, activeIssue, branch);
         }
 
@@ -201,7 +237,7 @@ export class Coordinator {
         if (next.nextStage === "done" && signal.outcome === "approved") {
           const prRef = await ensurePullRequest(client, this.config, activeIssue, branch);
           await mergePullRequest(client, this.config, prRef.number);
-          checkoutBaseBranch(this.config);
+          await checkoutBaseBranch(this.config);
         }
 
         this.taskStore.markSucceeded(task.id, signal);
@@ -223,6 +259,14 @@ export class Coordinator {
       }
     } catch (error) {
       const errorSummary = error instanceof Error ? error.message : String(error);
+
+      // User-initiated abort: don't count toward the retry/blocked budget so
+      // the user can stop and restart freely without locking the issue.
+      if (errorSummary === "agent process aborted by user") {
+        this.taskStore.markAborted(task.id, errorSummary);
+        return;
+      }
+
       this.taskStore.markFailed(task.id, errorSummary);
 
       if (attempt < this.config.agentMaxRetries) {
@@ -280,7 +324,7 @@ export class Coordinator {
     console.log("runActiveIssue: updated issue stage", { issueNumber: activeIssue.number, nextStage: next.nextStage });
   }
 
-  async tickForIssue(issueNumber: number): Promise<void> {
+  async tickForIssue(issueNumber: number, options?: ManualTriggerOptions): Promise<void> {
     const client = createGitHubClient(this.config);
     const issues = await listOpenIssues(client, this.config);
     const issue = issues.find((i) => i.number === issueNumber);
@@ -290,9 +334,9 @@ export class Coordinator {
 
     if (!stage || stage === "todo") {
       console.log("tickForIssue: starting dev stage", { issueNumber });
-      checkoutBaseBranch(this.config);
+      await checkoutBaseBranch(this.config);
       const branch = issueBranchName(issue);
-      ensureBranch(this.config, branch);
+      await ensureBranch(this.config, branch);
       await setPipelineStage(client, this.config, issue, "dev");
       await addIssueComment(
         client,
@@ -306,6 +350,12 @@ export class Coordinator {
         ].join("\n")
       );
       this.onEvent?.({ type: "stage-changed", issueNumber, from: stage ?? "todo", to: "dev" });
+      const refreshedIssues = await listOpenIssues(client, this.config);
+      const refreshedIssue = refreshedIssues.find((i) => i.number === issueNumber);
+      if (!refreshedIssue) {
+        throw new Error(`Issue #${issueNumber} disappeared after moving to dev stage`);
+      }
+      await this.runActiveIssue(client, refreshedIssue, options);
       return;
     }
 
@@ -313,6 +363,27 @@ export class Coordinator {
       throw new Error(`Issue #${issueNumber} is in stage '${stage}' and cannot be triggered`);
     }
 
-    await this.runActiveIssue(client, issue);
+    await this.runActiveIssue(client, issue, options);
+  }
+
+  abortRunningAgent(): void {
+    if (!this.runningAgent) return;
+    console.log("aborting current agent", { issueNumber: this.runningAgent.issueNumber });
+    this.onEvent?.({
+      type: "agent-output",
+      issueNumber: this.runningAgent.issueNumber,
+      chunk: AGENT_ABORT_SENTINEL,
+    });
+    this.runningAgent.abort();
+    this.runningAgent = null;
+  }
+
+  hasRunningAgent(): boolean {
+    return this.runningAgent !== null;
+  }
+
+  abortAgent(issueNumber: number): void {
+    if (this.runningAgent?.issueNumber !== issueNumber) return;
+    this.abortRunningAgent();
   }
 }

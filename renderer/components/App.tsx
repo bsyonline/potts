@@ -6,8 +6,8 @@ import { IssuesView } from './views/Issues'
 import { ReviewView } from './views/Review'
 import { ActivityView, AgentsView, SettingsView } from './views/Misc'
 import { ProjectsView } from './views/Projects'
-import { useProjects, useIssues, isElectron } from '../hooks/useIpc'
-import { useLiveIssueRefresh } from '../hooks/useLiveEvents'
+import { useProjects, useIssues, useAgentStore, isElectron } from '../hooks/useIpc'
+import { useStageChangedEvents } from '../hooks/useLiveEvents'
 import type { SimAgent, ActivityEvent } from '../hooks/useSimulation'
 
 // ── Demo project used when no real projects are configured ────────
@@ -58,6 +58,33 @@ export function App() {
   const [activityFeed, setActivityFeed] = useState<ActivityEvent[]>([])
   // Optimistic running state — flips immediately on click, clears after server confirms
   const [optimisticRunning, setOptimisticRunning] = useState<boolean | null>(null)
+  const [isTogglingRun, setIsTogglingRun] = useState(false)
+
+  // When projects list updates from backend, clear optimistic state to reflect real state
+  useEffect(() => {
+    if (optimisticRunning !== null) {
+      console.log(`[App] projects updated, clearing optimistic state`)
+      setOptimisticRunning(null)
+    }
+  }, [projects])
+
+  // Periodically sync project state with backend to ensure UI is always in sync
+  // This prevents situations where project.running doesn't match the UI display
+  useEffect(() => {
+    if (!isElectron || !activeProjectId || isTogglingRun) return
+    
+    const syncProjectState = async () => {
+      try {
+        await reloadProjects()
+      } catch (err) {
+        console.error(`[syncProjectState] failed to sync:`, err)
+      }
+    }
+    
+    // Sync every 3 seconds to keep state fresh
+    const interval = setInterval(syncProjectState, 3000)
+    return () => clearInterval(interval)
+  }, [activeProjectId, isElectron, reloadProjects, isTogglingRun])
 
   // Set default active project when projects load
   useEffect(() => {
@@ -69,7 +96,15 @@ export function App() {
   const activeProject = projects.find((p) => p.id === activeProjectId) || projects[0] || DEMO_PROJECT
 
   // Issues for active project
-  const { issues, loading: issuesLoading, error: issuesError, reload: reloadIssues } = useIssues(activeProjectId)
+  const { issues, loading: issuesLoading, error: issuesError, reload: reloadIssues, addIssue, removeIssue, updateIssueStage } = useIssues(activeProjectId)
+
+  const {
+    agents: storedAgents,
+    loading: agentsLoading,
+    create: createAgent,
+    update: updateAgent,
+    remove: removeAgent,
+  } = useAgentStore(activeProjectId)
 
   // All issues indexed by project for Projects view
   const [issuesByProject, setIssuesByProject] = useState<Record<string, IssueUI[]>>({})
@@ -79,11 +114,10 @@ export function App() {
     }
   }, [issues, activeProjectId])
 
-  // Live refresh on tick events
-  useLiveIssueRefresh(activeProjectId, useCallback(() => {
-    reloadIssues()
-    reloadProjects()
-  }, [reloadIssues, reloadProjects]))
+  // Patch the single issue that changed — no network request needed
+  useStageChangedEvents(activeProjectId, useCallback((event) => {
+    updateIssueStage(event.issueNumber, event.to)
+  }, [updateIssueStage]))
 
   const handleSyncProject = useCallback(async (projectId: string) => {
     if (!isElectron) return
@@ -91,25 +125,42 @@ export function App() {
     if (data) setIssuesByProject((prev) => ({ ...prev, [projectId]: data }))
   }, [])
 
+  const running = optimisticRunning ?? (activeProject?.running ?? false)
+  const reviewCandidates = issues.filter((i) =>
+    i.status !== 'merged' && (i.status === 'review' || i.status === 'in-review' || i.pr != null)
+  )
+
 
   // Coordinator running state toggle
   const handleToggleRun = useCallback(async () => {
-    if (!activeProjectId || !isElectron) return
-    const project = projects.find((p) => p.id === activeProjectId)
-    const isRunning = project?.running ?? false
-    // Flip optimistically so the button responds immediately
-    setOptimisticRunning(!isRunning)
+    if (!activeProjectId || !isElectron) {
+      console.log(`[handleToggleRun] early return: activeProjectId=${activeProjectId}, isElectron=${isElectron}`)
+      return
+    }
+    if (isTogglingRun) return
+
+    // Use current UI state for instant feedback; sync backend state asynchronously.
+    const willStop = running
+    setIsTogglingRun(true)
+    setOptimisticRunning(!running)
+
     try {
-      if (isRunning) {
+      if (willStop) {
         await window.potts.stopProject(activeProjectId)
       } else {
         await window.potts.startProject(activeProjectId)
       }
-    } catch { /* ignore IPC errors */ }
-    // Sync real state from server
-    await reloadProjects()
-    setOptimisticRunning(null)
-  }, [activeProjectId, projects, reloadProjects])
+    } catch (err) {
+      console.error(`[handleToggleRun] IPC call failed:`, err instanceof Error ? err.message : err)
+      // Revert optimistic state on IPC failure.
+      setOptimisticRunning(running)
+    } finally {
+      void reloadProjects().finally(() => {
+        setIsTogglingRun(false)
+        setOptimisticRunning(null)
+      })
+    }
+  }, [activeProjectId, reloadProjects, running, isTogglingRun])
 
   const agents = useMemo(() => {
     if (!activeProject || activeProject.id === 'demo') return DEMO_AGENTS
@@ -137,8 +188,6 @@ export function App() {
     )
   }
 
-  const running = optimisticRunning ?? (activeProject?.running ?? false)
-
   return (
     <WindowChrome title={`Potts${activeProject ? ` — ${activeProject.name}` : ''}`}>
       <div className="app-shell">
@@ -148,9 +197,14 @@ export function App() {
           projects={projects.length > 0 ? projects : [DEMO_PROJECT]}
           activeProjectId={activeProjectId ?? DEMO_PROJECT.id}
           setActiveProjectId={handleSetActiveProject}
-          runState={{ running, speed: 1 }}
+          runState={{ running, speed: 1, toggling: isTogglingRun }}
           onToggleRun={handleToggleRun}
           sidebarLayout={sidebarLayout}
+          itemCounts={{
+            issues: issues.length,
+            review: reviewCandidates.length,
+            agents: storedAgents.length,
+          }}
         />
         <main className="app-main">
           {issuesLoading && (
@@ -202,12 +256,14 @@ export function App() {
               syncError={issuesError}
               syncing={issuesLoading}
               onSync={reloadIssues}
+              onIssueCreated={addIssue}
+              onIssueDeleted={removeIssue}
             />
           )}
           {view === 'review' && (
             <ReviewView
               project={activeProject}
-              issue={reviewIssue || issues.find((i) => i.status === 'in-review' || i.status === 'review')}
+              issue={reviewIssue || reviewCandidates.find((i) => i.status === 'in-review' || i.status === 'review')}
               issues={issues}
               agents={agents}
             />
@@ -216,7 +272,16 @@ export function App() {
             <ActivityView activity={activityFeed} agents={agents} />
           )}
           {view === 'agents' && (
-            <AgentsView agents={agents} issues={issues} projectId={activeProjectId} />
+            <AgentsView
+              projectId={activeProject.id}
+              agents={agents}
+              issues={issues}
+              storedAgents={storedAgents}
+              loading={agentsLoading}
+              createAgent={createAgent}
+              updateAgent={updateAgent}
+              removeAgent={removeAgent}
+            />
           )}
           {view === 'settings' && (
             <SettingsView project={activeProject} />
