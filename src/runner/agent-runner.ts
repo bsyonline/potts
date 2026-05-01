@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import { BACKENDS } from "../config.js";
 import type { AppConfig } from "../config.js";
@@ -33,6 +34,35 @@ function safeReadable(path: string): boolean {
 
 export interface RunAgentOptions {
   manualOverrideSkill?: string;
+}
+
+function appendStagePromptLog(
+  config: AppConfig,
+  stage: PipelineStage,
+  prompt: string,
+  agent: AgentDefinition | undefined
+): void {
+  try {
+    const logDir = dirname(config.coordinatorDbPath);
+    mkdirSync(logDir, { recursive: true });
+    const logPath = join(logDir, "agent-prompts.log");
+    const ts = new Date().toISOString();
+    const header = [
+      `ts=${ts}`,
+      `stage=${stage}`,
+      `agent=${agent?.name ?? "default"}`,
+      `backend=${agent?.backend ?? "default"}`,
+      `model=${agent?.model ?? "default"}`,
+    ].join(" ");
+
+    appendFileSync(
+      logPath,
+      `${header}\nstage_prompt_begin\n${prompt}\nstage_prompt_end\n\n`,
+      "utf8"
+    );
+  } catch {
+    // Logging should never break agent execution.
+  }
 }
 
 function isSkillCompatibleWithBackend(skillPath: string, backend: AgentDefinition["backend"]): boolean {
@@ -124,9 +154,10 @@ export function runAgentAbortable(
     ? (BACKENDS[agent.backend]?.(agent.model ?? undefined) ?? commandForStage(config, stage))
     : commandForStage(config, stage);
 
+  appendStagePromptLog(config, stage, prompt, agent);
+
   const built = buildPrompt(prompt, stage, agent, options);
   const finalPrompt = built.finalPrompt;
-  onChunk?.(`stage_prompt_begin stage=${stage}\n${prompt}\nstage_prompt_end stage=${stage}\n`);
   onChunk?.(`${formatSkillDecisionLog({
     selectedSkill: built.selection.selectedSkill,
     reason: built.selection.reason,
