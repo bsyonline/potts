@@ -230,19 +230,17 @@ const BACKEND_COMMANDS: Record<Backend, (model?: string) => string> = {
 interface AgentModalProps {
   agent?: AgentDefinitionUI
   skills: SkillInfo[]
-  stageDefaults: Record<string, string>
-  onSave: (input: AgentDefinitionInput, stageDefaults: Record<string, string>) => void
+  onSave: (input: AgentDefinitionInput) => void
   onClose: () => void
 }
 
-function AgentModal({ agent, skills, stageDefaults: initialStageDefaults, onSave, onClose }: AgentModalProps) {
+function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
   const [name, setName] = useState(agent?.name ?? '')
   const [role, setRole] = useState<string>(agent?.role ?? 'developer')
   const [prompt, setPrompt] = useState(agent?.prompt ?? '')
   const [backend, setBackend] = useState<Backend>((agent?.backend as Backend) ?? 'codex')
   const [model, setModel] = useState<string>(agent?.model ?? BACKEND_MODELS[(agent?.backend as Backend) ?? 'codex'][0] ?? '')
   const [selectedSkills, setSelectedSkills] = useState<string[]>(agent?.skills ?? [])
-  const [stageDefaults, setStageDefaults] = useState<Record<string, string>>(initialStageDefaults)
 
   const handleBackendChange = (b: Backend) => {
     setBackend(b)
@@ -279,7 +277,7 @@ function AgentModal({ agent, skills, stageDefaults: initialStageDefaults, onSave
       backend,
       model: model.trim() || null,
       skills: selectedSkills,
-    }, stageDefaults)
+    })
   }
 
   const previewCommand = BACKEND_COMMANDS[backend](model || undefined)
@@ -385,25 +383,6 @@ function AgentModal({ agent, skills, stageDefaults: initialStageDefaults, onSave
             )
           })()}
 
-          <div className="modal-row">
-            <label>Stage default skills</label>
-            <div className="agent-modal-skills" style={{ gap: 8 }}>
-              {['dev', 'review', 'fix'].map((stage) => (
-                <div key={stage} className="agent-modal-skill-group">
-                  <div className="agent-modal-skill-group-label">{stage}</div>
-                  <select
-                    value={stageDefaults[stage] ?? ''}
-                    onChange={(e) => setStageDefaults((prev) => ({ ...prev, [stage]: e.target.value }))}
-                  >
-                    <option value="">(none)</option>
-                    {selectedSkills.map((path) => (
-                      <option key={`${stage}-${path}`} value={path}>{getSkillDisplayName(path, skills)}</option>
-                    ))}
-                  </select>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
         <footer className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
@@ -417,7 +396,6 @@ function AgentModal({ agent, skills, stageDefaults: initialStageDefaults, onSave
 }
 
 export const AgentsView = ({
-  projectId,
   agents: simAgents,
   issues,
   storedAgents,
@@ -426,7 +404,6 @@ export const AgentsView = ({
   updateAgent,
   removeAgent,
 }: {
-  projectId: string
   agents: SimAgent[]
   issues: IssueUI[]
   storedAgents: AgentDefinitionUI[]
@@ -437,73 +414,25 @@ export const AgentsView = ({
 }) => {
   const skills = useSkills()
   const [editing, setEditing] = useState<AgentDefinitionUI | null | 'new'>(null)
-  const [editingStageDefaults, setEditingStageDefaults] = useState<Record<string, string>>({ dev: '', review: '', fix: '' })
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
 
-  const loadStageDefaults = useCallback(async (agentId: number | null) => {
-    if (!isElectron || agentId == null) {
-      setEditingStageDefaults({ dev: '', review: '', fix: '' })
-      return
-    }
-
-    const getDefault = window.potts.getAgentStageDefaultSkill
-    if (typeof getDefault !== 'function') {
-      setEditingStageDefaults({ dev: '', review: '', fix: '' })
-      return
-    }
-
-    let dev: string | null = null
-    let review: string | null = null
-    let fix: string | null = null
-    try {
-      [dev, review, fix] = await Promise.all([
-        getDefault(projectId, agentId, 'dev').catch(() => null),
-        getDefault(projectId, agentId, 'review').catch(() => null),
-        getDefault(projectId, agentId, 'fix').catch(() => null),
-      ])
-    } catch {
-      // Non-fatal: keep defaults empty so edit modal still works.
-    }
-
-    setEditingStageDefaults({
-      dev: dev ?? '',
-      review: review ?? '',
-      fix: fix ?? '',
-    })
-  }, [projectId])
-
   const openCreate = useCallback(() => {
-    setEditingStageDefaults({ dev: '', review: '', fix: '' })
     setEditing('new')
   }, [])
 
   const openEdit = useCallback((agent: AgentDefinitionUI) => {
-    setEditingStageDefaults({ dev: '', review: '', fix: '' })
     setEditing(agent)
-    void loadStageDefaults(agent.id)
-  }, [loadStageDefaults])
+  }, [])
 
-  const handleSave = useCallback(async (input: AgentDefinitionInput, stageDefaults: Record<string, string>) => {
-    let savedAgent: AgentDefinitionUI | null = null
+  const handleSave = useCallback(async (input: AgentDefinitionInput) => {
     if (editing === 'new') {
-      savedAgent = await createAgent(input)
+      await createAgent(input)
     } else if (editing) {
-      savedAgent = await updateAgent(editing.id, input)
-    }
-
-    if (isElectron && savedAgent) {
-      for (const stage of ['dev', 'review', 'fix']) {
-        const value = (stageDefaults[stage] ?? '').trim()
-        if (value) {
-          await window.potts.setAgentStageDefaultSkill(projectId, savedAgent.id, stage, value)
-        } else {
-          await window.potts.deleteAgentStageDefaultSkill(projectId, savedAgent.id, stage)
-        }
-      }
+      await updateAgent(editing.id, input)
     }
 
     setEditing(null)
-  }, [editing, createAgent, updateAgent, projectId])
+  }, [editing, createAgent, updateAgent])
 
   const handleDelete = useCallback(async (id: number) => {
     await removeAgent(id)
@@ -578,7 +507,6 @@ export const AgentsView = ({
         <AgentModal
           agent={editing === 'new' ? undefined : editing}
           skills={skills}
-          stageDefaults={editingStageDefaults}
           onSave={handleSave}
           onClose={() => setEditing(null)}
         />

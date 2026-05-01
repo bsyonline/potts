@@ -33,7 +33,6 @@ function safeReadable(path: string): boolean {
 
 export interface RunAgentOptions {
   manualOverrideSkill?: string;
-  stageDefaultSkill?: string | null;
 }
 
 export function formatSkillDecisionLog(input: {
@@ -73,7 +72,6 @@ function buildPrompt(
   const selection = selectSkillForRun({
     stage,
     agentSkills: agent?.skills ?? [],
-    stageDefaultSkill: options?.stageDefaultSkill,
     manualOverrideSkill: options?.manualOverrideSkill,
     isReadable: safeReadable,
   });

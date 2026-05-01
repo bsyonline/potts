@@ -273,7 +273,6 @@ export function App() {
           )}
           {view === 'agents' && (
             <AgentsView
-              projectId={activeProject.id}
               agents={agents}
               issues={issues}
               storedAgents={storedAgents}

@@ -181,7 +181,6 @@ export class Coordinator {
     const attempt = this.taskStore.nextAttempt(activeIssue.number, stage, role);
     const task = this.taskStore.createRunningTask(activeIssue.number, stage, role, attempt);
     const agent = this.agentStore?.resolveAgent(activeIssue.number, stage, role) ?? undefined;
-    const stageDefaultSkill = agent ? this.agentStore?.getAgentStageDefaultSkill(agent.id, stage) : null;
     const prompt = buildPrompt(role, stage, activeIssue, extraContext);
 
     let signal;
@@ -193,7 +192,6 @@ export class Coordinator {
       // Create abortable agent run and track it
       const agentRun = runAgentAbortable(this.config, stage, prompt, agent, onChunk, {
         manualOverrideSkill: options?.skillPath,
-        stageDefaultSkill,
       });
       this.runningAgent = {
         issueNumber: activeIssue.number,
