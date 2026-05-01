@@ -227,6 +227,12 @@ const BACKEND_COMMANDS: Record<Backend, (model?: string) => string> = {
     : `opencode run --dangerously-skip-permissions "$AGENT_PROMPT"`,
 }
 
+function isSkillCompatibleWithBackend(path: string, backend: Backend): boolean {
+  if (path.includes('/.claude/')) return backend === 'claude'
+  if (path.includes('/.codex/')) return backend === 'codex' || backend === 'opencode'
+  return true
+}
+
 interface AgentModalProps {
   agent?: AgentDefinitionUI
   skills: SkillInfo[]
@@ -259,11 +265,7 @@ function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
     setModel(value)
   }
 
-  const visibleSkills = skills.filter((s) => {
-    if (s.source === 'project') return true
-    if (backend === 'codex') return s.source === 'codex'
-    return s.source === 'claude' // claude + opencode
-  })
+  const visibleSkills = skills.filter((s) => isSkillCompatibleWithBackend(s.path, backend))
 
   const toggleSkill = (path: string) =>
     setSelectedSkills((prev) => prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path])
@@ -276,7 +278,7 @@ function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
       prompt: prompt.trim() || null,
       backend,
       model: model.trim() || null,
-      skills: selectedSkills,
+      skills: selectedSkills.filter((path) => isSkillCompatibleWithBackend(path, backend)),
     })
   }
 

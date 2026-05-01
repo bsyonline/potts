@@ -35,6 +35,19 @@ export interface RunAgentOptions {
   manualOverrideSkill?: string;
 }
 
+function isSkillCompatibleWithBackend(skillPath: string, backend: AgentDefinition["backend"]): boolean {
+  if (skillPath.startsWith("/")) {
+    if (skillPath.includes("/.claude/")) {
+      return backend === "claude";
+    }
+    if (skillPath.includes("/.codex/")) {
+      return backend === "codex" || backend === "opencode";
+    }
+  }
+  // Project-local or unknown skill roots are treated as backend-agnostic.
+  return true;
+}
+
 export function formatSkillDecisionLog(input: {
   selectedSkill: string | null;
   reason: SkillSelectionReason;
@@ -68,10 +81,11 @@ function buildPrompt(
   options?: RunAgentOptions
 ): { finalPrompt: string; selection: SkillSelectionResult } {
   const parts: string[] = [];
+  const compatibleSkills = (agent?.skills ?? []).filter((path) => isSkillCompatibleWithBackend(path, agent?.backend ?? "codex"));
 
   const selection = selectSkillForRun({
     stage,
-    agentSkills: agent?.skills ?? [],
+    agentSkills: compatibleSkills,
     manualOverrideSkill: options?.manualOverrideSkill,
     isReadable: safeReadable,
   });
@@ -112,6 +126,7 @@ export function runAgentAbortable(
 
   const built = buildPrompt(prompt, stage, agent, options);
   const finalPrompt = built.finalPrompt;
+  onChunk?.(`stage_prompt_begin stage=${stage}\n${prompt}\nstage_prompt_end stage=${stage}\n`);
   onChunk?.(`${formatSkillDecisionLog({
     selectedSkill: built.selection.selectedSkill,
     reason: built.selection.reason,
