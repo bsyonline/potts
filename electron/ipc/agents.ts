@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { basename, resolve } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { parse } from 'smol-toml'
 import { IPC, AGENT_ROLES } from './ipc-types.js'
 import type { AgentsConfig, AgentRoleConfig, AgentRoleDeprecated, AgentDefinitionInput } from './ipc-types.js'
@@ -8,6 +8,102 @@ import type { PipelineStage } from '../../src/types.js'
 import type { CoordinatorManager } from '../../src/coordinator-manager.js'
 
 const CONFIG_PATH = resolve(process.cwd(), 'potts.toml')
+const HOME = process.env.HOME ?? ''
+
+const PIPELINE_SKILL_NAMES = {
+  dev: 'test-driven-development-pipeline',
+  review: 'requesting-code-review-pipeline',
+  fix: 'receiving-code-review-pipeline',
+} as const
+
+type PipelineStageKey = keyof typeof PIPELINE_SKILL_NAMES
+type Backend = 'claude' | 'codex' | 'opencode'
+
+function shQuote(value: string): string {
+  return `'${value.replace(/'/g, `'"'"'`)}'`
+}
+
+function candidateSkillPaths(skillName: string, backend: Backend): string[] {
+  const projectPath = resolve(process.cwd(), 'skills', skillName, 'SKILL.md')
+  const userPath = HOME ? resolve(HOME, `.${backend}`, 'skills', skillName, 'SKILL.md') : ''
+  const candidates = [projectPath, userPath].filter(Boolean)
+
+  const pluginRoot = HOME ? resolve(HOME, `.${backend}`, 'plugins', 'cache') : ''
+  if (!pluginRoot || !existsSync(pluginRoot)) return candidates
+
+  try {
+    for (const marketplace of readdirSync(pluginRoot, { withFileTypes: true })) {
+      if (!marketplace.isDirectory()) continue
+      const marketplaceDir = resolve(pluginRoot, marketplace.name)
+      for (const plugin of readdirSync(marketplaceDir, { withFileTypes: true })) {
+        if (!plugin.isDirectory()) continue
+        const pluginDir = resolve(marketplaceDir, plugin.name)
+        for (const version of readdirSync(pluginDir, { withFileTypes: true })) {
+          if (!version.isDirectory()) continue
+          candidates.push(resolve(pluginDir, version.name, 'skills', skillName, 'SKILL.md'))
+        }
+      }
+    }
+  } catch {
+    // best effort only
+  }
+
+  return candidates
+}
+
+function getPipelineSkillsStatus() {
+  const backends: Backend[] = ['claude', 'codex', 'opencode']
+  const stages: PipelineStageKey[] = ['dev', 'review', 'fix']
+
+  return stages.flatMap((stage) => {
+    const skillName = PIPELINE_SKILL_NAMES[stage]
+    return backends.map((backend) => {
+      const projectSkillPath = resolve(process.cwd(), 'skills', skillName, 'SKILL.md')
+      const builtInAvailable = existsSync(projectSkillPath)
+      const preferredUserPath = HOME ? resolve(HOME, `.${backend}`, 'skills', skillName, 'SKILL.md') : null
+      const expectedPaths = candidateSkillPaths(skillName, backend)
+      const resolvedPath = expectedPaths.find((path) => existsSync(path)) ?? null
+      const recommendedInstallCommand = preferredUserPath
+        ? `mkdir -p ${shQuote(dirname(preferredUserPath))} && cp ${shQuote(projectSkillPath)} ${shQuote(preferredUserPath)}`
+        : null
+
+      return {
+        stage,
+        backend,
+        skillName,
+        installed: Boolean(resolvedPath),
+        builtInPath: projectSkillPath,
+        builtInAvailable,
+        resolvedPath,
+        expectedPaths,
+        recommendedInstallPath: preferredUserPath,
+        recommendedInstallCommand,
+      }
+    })
+  })
+}
+
+function installPipelineSkill(backend: Backend, stage: PipelineStageKey): { ok: boolean; installedPath?: string; error?: string } {
+  const skillName = PIPELINE_SKILL_NAMES[stage]
+  const sourcePath = resolve(process.cwd(), 'skills', skillName, 'SKILL.md')
+  if (!existsSync(sourcePath)) {
+    return { ok: false, error: `Built-in pipeline skill not found: ${sourcePath}` }
+  }
+
+  if (!HOME) {
+    return { ok: false, error: 'HOME is not set; cannot resolve tool skills directory' }
+  }
+
+  const targetPath = resolve(HOME, `.${backend}`, 'skills', skillName, 'SKILL.md')
+
+  try {
+    mkdirSync(dirname(targetPath), { recursive: true })
+    copyFileSync(sourcePath, targetPath)
+    return { ok: true, installedPath: targetPath }
+  } catch (error) {
+    return { ok: false, error: String(error) }
+  }
+}
 
 // ─── Legacy TOML helpers (kept for backward-compat GET_AGENTS / UPDATE_AGENTS) ─
 
@@ -71,73 +167,6 @@ function patchTomlSection(
 
   const newContent = `\n${key} = ${value}` + sectionContent
   return raw.slice(0, sectionStart) + newContent + raw.slice(sectionEnd)
-}
-
-// ─── Skills scanner ──────────────────────────────────────────────
-
-const HOME = process.env.HOME ?? ''
-
-/**
- * Scan a plugin cache root. Structure: CACHE/marketplace/plugin/version_or_hash/skills/
- * Groups skills by plugin name, tags with source ('codex' | 'claude').
- */
-function scanPluginCache(
-  cacheBase: string,
-  source: string,
-): { dir: string; group: string; source: string }[] {
-  const results: { dir: string; group: string; source: string }[] = []
-  try {
-    for (const marketplace of readdirSync(cacheBase, { withFileTypes: true })) {
-      if (!marketplace.isDirectory()) continue
-      const marketplaceDir = resolve(cacheBase, marketplace.name)
-      for (const plugin of readdirSync(marketplaceDir, { withFileTypes: true })) {
-        if (!plugin.isDirectory()) continue
-        const pluginDir = resolve(marketplaceDir, plugin.name)
-        for (const version of readdirSync(pluginDir, { withFileTypes: true })) {
-          if (!version.isDirectory()) continue
-          const skillsDir = resolve(pluginDir, version.name, 'skills')
-          try {
-            readdirSync(skillsDir)
-            results.push({ dir: skillsDir, group: plugin.name, source })
-          } catch { /* no skills dir */ }
-        }
-      }
-    }
-  } catch { /* cache dir doesn't exist */ }
-  return results
-}
-
-type SkillDir = { dir: string; group: string; source: string }
-
-function buildSkillsDirs(): SkillDir[] {
-  return [
-    { dir: resolve(process.cwd(), 'skills'), group: 'project', source: 'project' },
-    // User-installed skills (gstack and others install here)
-    { dir: resolve(HOME, '.claude', 'skills'), group: 'user', source: 'claude' },
-    { dir: resolve(HOME, '.codex',  'skills'), group: 'user', source: 'codex' },
-    ...scanPluginCache(resolve(HOME, '.claude', 'plugins', 'cache'), 'claude'),
-    ...scanPluginCache(resolve(HOME, '.codex',  'plugins', 'cache'), 'codex'),
-  ]
-}
-
-function listSkills(): { path: string; name: string; group: string; source: string }[] {
-  const results: { path: string; name: string; group: string; source: string }[] = []
-  for (const { dir, group, source } of buildSkillsDirs()) {
-    try {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isFile() && entry.name.endsWith('.md')) {
-          results.push({ path: resolve(dir, entry.name), name: basename(entry.name, '.md'), group, source })
-        } else if (entry.isDirectory()) {
-          const skillFile = resolve(dir, entry.name, 'SKILL.md')
-          try {
-            readFileSync(skillFile) // existence check
-            results.push({ path: skillFile, name: entry.name, group, source })
-          } catch { /* no SKILL.md */ }
-        }
-      }
-    } catch { /* dir doesn't exist */ }
-  }
-  return results
 }
 
 // ─── Handler registration ────────────────────────────────────────
@@ -248,7 +277,9 @@ export function registerAgentsHandler(manager: CoordinatorManager): void {
     return store.deleteAgentStageDefaultSkill(agentId, stage)
   })
 
-  // ── Skills ───────────────────────────────────────────────────────
+  ipcMain.handle(IPC.GET_PIPELINE_SKILLS_STATUS, () => getPipelineSkillsStatus())
+  ipcMain.handle(IPC.INSTALL_PIPELINE_SKILL, (_, input: { backend: Backend; stage: PipelineStageKey }) => {
+    return installPipelineSkill(input.backend, input.stage)
+  })
 
-  ipcMain.handle(IPC.LIST_SKILLS, () => listSkills())
 }

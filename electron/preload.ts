@@ -3,7 +3,7 @@ import { IPC } from './ipc/ipc-types.js'
 import type {
   ProjectInfo, IssueUI, TaskRecord, DiffData, ProjectSettings,
   AgentsConfig, AgentRoleConfig, AgentRole, TickEvent, AddProjectInput,
-  AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, IssueAgentOverrideUI, SkillInfo,
+  AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, IssueAgentOverrideUI, PipelineSkillStatus, InstallPipelineSkillInput, InstallPipelineSkillResult,
   CreateIssueInput, CreateIssueResult, AgentOutputEvent
 } from './ipc/ipc-types.js'
 
@@ -80,9 +80,11 @@ contextBridge.exposeInMainWorld('potts', {
   deleteAgentStageDefaultSkill: (projectId: string, agentId: number, stage: string): Promise<boolean> =>
     ipcRenderer.invoke(IPC.DELETE_AGENT_STAGE_DEFAULT_SKILL, projectId, agentId, stage),
 
-  // ── Skills ─────────────────────────────────────────────────
-  listSkills: (): Promise<SkillInfo[]> =>
-    ipcRenderer.invoke(IPC.LIST_SKILLS),
+  getPipelineSkillsStatus: (): Promise<PipelineSkillStatus[]> =>
+    ipcRenderer.invoke(IPC.GET_PIPELINE_SKILLS_STATUS),
+
+  installPipelineSkill: (input: InstallPipelineSkillInput): Promise<InstallPipelineSkillResult> =>
+    ipcRenderer.invoke(IPC.INSTALL_PIPELINE_SKILL, input),
 
   startProject: (projectId: string): Promise<{ running: boolean }> =>
     ipcRenderer.invoke(IPC.START_PROJECT, projectId),
@@ -155,7 +157,8 @@ declare global {
       getAgentStageDefaultSkill(projectId: string, agentId: number, stage: string): Promise<string | null>;
       setAgentStageDefaultSkill(projectId: string, agentId: number, stage: string, skillPath: string): Promise<{ ok: boolean }>;
       deleteAgentStageDefaultSkill(projectId: string, agentId: number, stage: string): Promise<boolean>;
-      listSkills(): Promise<SkillInfo[]>;
+      getPipelineSkillsStatus(): Promise<PipelineSkillStatus[]>;
+      installPipelineSkill(input: InstallPipelineSkillInput): Promise<InstallPipelineSkillResult>;
       startProject(projectId: string): Promise<{ running: boolean }>;
       stopProject(projectId: string): Promise<{ running: boolean }>;
       abortAgent(projectId: string, issueNumber: number): Promise<{ ok: boolean }>;

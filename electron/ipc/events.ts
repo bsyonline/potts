@@ -16,5 +16,14 @@ export function registerEventForwarder(win: BrowserWindow, manager: CoordinatorM
         ts: Date.now(),
       })
     }
+
+    if (event.type === 'agent-output') {
+      win.webContents.send(IPC.AGENT_OUTPUT, {
+        projectId,
+        issueNumber: event.issueNumber,
+        chunk: event.chunk,
+        ts: Date.now(),
+      })
+    }
   })
 }

@@ -42,9 +42,8 @@ export const IPC = {
   GET_AGENT_STAGE_DEFAULT_SKILL: 'potts:get-agent-stage-default-skill',
   SET_AGENT_STAGE_DEFAULT_SKILL: 'potts:set-agent-stage-default-skill',
   DELETE_AGENT_STAGE_DEFAULT_SKILL: 'potts:delete-agent-stage-default-skill',
-
-  // Skills
-  LIST_SKILLS:       'potts:list-skills',
+  GET_PIPELINE_SKILLS_STATUS: 'potts:get-pipeline-skills-status',
+  INSTALL_PIPELINE_SKILL: 'potts:install-pipeline-skill',
 
   ADD_PROJECT:       'potts:add-project',
   DELETE_PROJECT:    'potts:delete-project',
@@ -217,6 +216,8 @@ export interface AgentDefinitionUI {
   updatedAt: string
 }
 
+export type AgentBackend = AgentDefinitionUI['backend']
+
 export type AgentDefinitionInput = Omit<AgentDefinitionUI, 'id' | 'createdAt' | 'updatedAt'>
 
 export interface PipelineStageConfigUI {
@@ -237,11 +238,28 @@ export interface AgentStageDefaultSkillUI {
   skillPath: string
 }
 
-export interface SkillInfo {
-  path: string
-  name: string
-  group: string   // plugin name, e.g. 'superpowers', 'github', 'document-skills'
-  source: string  // 'codex' | 'claude' | 'project'
+export interface PipelineSkillStatus {
+  stage: 'dev' | 'review' | 'fix'
+  backend: 'claude' | 'codex' | 'opencode'
+  skillName: string
+  installed: boolean
+  builtInPath: string
+  builtInAvailable: boolean
+  resolvedPath: string | null
+  expectedPaths: string[]
+  recommendedInstallPath: string | null
+  recommendedInstallCommand: string | null
+}
+
+export interface InstallPipelineSkillInput {
+  backend: 'claude' | 'codex' | 'opencode'
+  stage: 'dev' | 'review' | 'fix'
+}
+
+export interface InstallPipelineSkillResult {
+  ok: boolean
+  installedPath?: string
+  error?: string
 }
 
 // ─── Push event payloads ─────────────────────────────────────────

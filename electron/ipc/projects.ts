@@ -85,7 +85,7 @@ export function registerProjectsHandler(manager: CoordinatorManager): void {
       defaultBranch: p.baseBranch,
       color: p.color ?? colorForId(p.id),
       glyph: p.glyph ?? glyphFor(p.name),
-      running: manager.isRunning(p.id),
+      running: manager.isBusy(p.id),
       openIssues: 0,   // filled in after GitHub fetch by get-issues
       openPRs: 0,
       ciStatus: 'unknown' as const,
@@ -130,6 +130,16 @@ export function registerProjectsHandler(manager: CoordinatorManager): void {
       return { ok: true }
     } catch (e) {
       return { ok: false, error: String(e) }
+    }
+  })
+
+  ipcMain.handle(IPC.ABORT_AGENT, (_, projectId: string, issueNumber: number): { ok: boolean } => {
+    try {
+      manager.abortAgent(projectId, issueNumber)
+      return { ok: true }
+    } catch (e) {
+      console.error('Failed to abort agent:', e)
+      return { ok: false }
     }
   })
 }
