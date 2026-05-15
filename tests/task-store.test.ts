@@ -21,6 +21,22 @@ describe("TaskStore", () => {
     expect(store.nextAttempt(1, "fix", "fixer")).toBe(1);
   });
 
+  it("resets retry attempts after user abort so manual stop/restart does not burn retries", () => {
+    const store = new TaskStore(":memory:");
+
+    const t1 = store.createRunningTask(7, "dev", "developer", 1);
+    store.markAborted(t1.id, "agent process aborted by user");
+    expect(store.nextAttempt(7, "dev", "developer")).toBe(1);
+
+    const t2 = store.createRunningTask(7, "dev", "developer", 1);
+    store.markAborted(t2.id, "agent process aborted by user");
+    expect(store.nextAttempt(7, "dev", "developer")).toBe(1);
+
+    const t3 = store.createRunningTask(7, "dev", "developer", 1);
+    store.markAborted(t3.id, "agent process aborted by user");
+    expect(store.nextAttempt(7, "dev", "developer")).toBe(1);
+  });
+
   it("resets retry attempts after blocked", () => {
     const root = mkdtempSync(join(tmpdir(), "potts-task-store-"));
     const store = new TaskStore(join(root, "coordinator.sqlite"));
@@ -33,6 +49,23 @@ describe("TaskStore", () => {
     );
 
     expect(store.nextAttempt(2, "dev", "developer")).toBe(1);
+  });
+
+  it("returns latest blocked recovery stage for manual unblock", () => {
+    const store = new TaskStore(":memory:");
+
+    const t1 = store.createRunningTask(3, "dev", "developer", 1);
+    store.markBlocked(t1.id, { type: "BLOCKED", summary: "missing skill" }, "dev");
+
+    const t2 = store.createRunningTask(3, "review", "reviewer", 1);
+    store.markBlockedFromFailure(t2.id, "review", "tool failed");
+
+    expect(store.getLatestBlockedRecoveryStage(3)).toBe("review");
+  });
+
+  it("returns null blocked recovery stage when no blocked task exists", () => {
+    const store = new TaskStore(":memory:");
+    expect(store.getLatestBlockedRecoveryStage(404)).toBeNull();
   });
 
   it("completedFixLoops returns 0 when no tasks exist", () => {

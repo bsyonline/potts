@@ -4,7 +4,7 @@ import { WindowChrome, Sidebar, Icon, Pill } from './ui'
 import { PipelineView } from './views/Pipeline'
 import { IssuesView } from './views/Issues'
 import { ReviewView } from './views/Review'
-import { ActivityView, AgentsView, SettingsView } from './views/Misc'
+import { ActivityView, AgentsView, SettingsView, SkillsView } from './views/Misc'
 import { ProjectsView } from './views/Projects'
 import { useProjects, useIssues, useAgentStore, isElectron } from '../hooks/useIpc'
 import { useStageChangedEvents } from '../hooks/useLiveEvents'
@@ -101,10 +101,16 @@ export function App() {
   const {
     agents: storedAgents,
     loading: agentsLoading,
+    reload: reloadStoredAgents,
     create: createAgent,
     update: updateAgent,
     remove: removeAgent,
   } = useAgentStore(activeProjectId)
+
+  useEffect(() => {
+    if (view !== 'agents') return
+    reloadStoredAgents()
+  }, [view, reloadStoredAgents])
 
   // All issues indexed by project for Projects view
   const [issuesByProject, setIssuesByProject] = useState<Record<string, IssueUI[]>>({})
@@ -258,6 +264,7 @@ export function App() {
               onSync={reloadIssues}
               onIssueCreated={addIssue}
               onIssueDeleted={removeIssue}
+              onGoToSkills={() => setView('skills')}
             />
           )}
           {view === 'review' && (
@@ -281,6 +288,9 @@ export function App() {
               updateAgent={updateAgent}
               removeAgent={removeAgent}
             />
+          )}
+          {view === 'skills' && (
+            <SkillsView />
           )}
           {view === 'settings' && (
             <SettingsView project={activeProject} />

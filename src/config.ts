@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { parse } from "smol-toml";
 import type { ProjectConfig } from "./coordinator-manager.js";
 
@@ -10,6 +10,9 @@ interface AgentRoleConfig {
 }
 
 interface TomlConfig {
+  skills?: {
+    dir?: string;
+  };
   // Legacy single-project format
   github?: {
     owner: string;
@@ -65,13 +68,16 @@ interface TomlConfig {
 export const BACKENDS: Record<string, (model?: string) => string> = {
   claude: (model?) =>
     model
-      ? `claude --dangerously-skip-permissions --model ${model} -p "$AGENT_PROMPT"`
-      : 'claude --dangerously-skip-permissions -p "$AGENT_PROMPT"',
-  codex: () => 'codex exec --ignore-user-config --ignore-rules --full-auto "$AGENT_PROMPT"',
+      ? `claude --dangerously-skip-permissions --model ${model} -p -- "$AGENT_PROMPT"`
+      : 'claude --dangerously-skip-permissions -p -- "$AGENT_PROMPT"',
+  codex: (model?) =>
+    model
+      ? `codex exec --ignore-user-config --ignore-rules --full-auto --model ${model} -- "$AGENT_PROMPT"`
+      : 'codex exec --ignore-user-config --ignore-rules --full-auto -- "$AGENT_PROMPT"',
   opencode: (model?) =>
     model
-      ? `opencode run --dangerously-skip-permissions --model ${model} "$AGENT_PROMPT"`
-      : 'opencode run --dangerously-skip-permissions "$AGENT_PROMPT"'
+      ? `opencode run --dangerously-skip-permissions --format json --model ${model} -- "$AGENT_PROMPT"`
+      : 'opencode run --dangerously-skip-permissions --format json -- "$AGENT_PROMPT"'
 };
 
 function buildCommand(role: AgentRoleConfig, global: AgentRoleConfig): string {
@@ -98,6 +104,7 @@ export interface AppConfig {
   coordinatorDbPath: string;
   workspacePath: string;
   maxReviewFixLoops: number;
+  skillsDir: string;
   devCommand: string;
   reviewCommand: string;
   fixCommand: string;
@@ -107,7 +114,8 @@ function buildAppConfig(
   github: NonNullable<TomlConfig['github']>,
   coordinator: NonNullable<TomlConfig['coordinator']>,
   agentCfg: NonNullable<TomlConfig['agent']>,
-  githubToken: string
+  githubToken: string,
+  skillsDir: string
 ): AppConfig {
   const g = agentCfg;
   return {
@@ -123,6 +131,7 @@ function buildAppConfig(
     coordinatorDbPath: coordinator.db_path ?? ".potts/coordinator.sqlite",
     workspacePath: coordinator.workspace,
     maxReviewFixLoops: Math.max(1, coordinator.max_review_fix_loops ?? 3),
+    skillsDir,
     devCommand: buildCommand(g.dev ?? {}, g),
     reviewCommand: buildCommand(g.review ?? {}, g),
     fixCommand: buildCommand(g.fix ?? {}, g)
@@ -130,19 +139,23 @@ function buildAppConfig(
 }
 
 export function loadConfig(configPath = "potts.toml"): AppConfig {
-  const toml = parse(readFileSync(resolve(configPath), "utf8")) as unknown as TomlConfig;
+  const resolvedConfigPath = resolve(configPath);
+  const toml = parse(readFileSync(resolvedConfigPath, "utf8")) as unknown as TomlConfig;
   const githubToken = process.env.GITHUB_TOKEN;
   if (!githubToken) throw new Error("GITHUB_TOKEN environment variable is required");
   if (!toml.github || !toml.coordinator) throw new Error("potts.toml must have [github] and [coordinator] sections");
-  return buildAppConfig(toml.github, toml.coordinator, toml.agent ?? {}, githubToken);
+  const skillsDir = resolveSkillsDir(toml.skills?.dir, resolvedConfigPath);
+  return buildAppConfig(toml.github, toml.coordinator, toml.agent ?? {}, githubToken, skillsDir);
 }
 
 /** Load all projects — supports both [[projects]] array and legacy single-project format.
  *  If both are present (e.g. after appending [[projects]] to a legacy file),
  *  includes both — the legacy project is included unless its id is already in [[projects]]. */
 export function loadAllProjects(configPath = "potts.toml"): ProjectConfig[] {
-  const toml = parse(readFileSync(resolve(configPath), "utf8")) as unknown as TomlConfig;
+  const resolvedConfigPath = resolve(configPath);
+  const toml = parse(readFileSync(resolvedConfigPath, "utf8")) as unknown as TomlConfig;
   const githubToken = process.env.GITHUB_TOKEN ?? "";
+  const skillsDir = resolveSkillsDir(toml.skills?.dir, resolvedConfigPath);
 
   const results: ProjectConfig[] = [];
 
@@ -160,7 +173,7 @@ export function loadAllProjects(configPath = "potts.toml"): ProjectConfig[] {
         const p = projAgent?.[roleKey] as Record<string, unknown> | undefined;
         if (g || p) merged[roleKey] = { ...(g ?? {}), ...(p ?? {}) };
       }
-      const base = buildAppConfig(proj.github, proj.coordinator, merged as NonNullable<TomlConfig['agent']>, githubToken);
+      const base = buildAppConfig(proj.github, proj.coordinator, merged as NonNullable<TomlConfig['agent']>, githubToken, skillsDir);
       results.push({ ...base, id, name, description: proj.description, language: proj.language, color: proj.color, glyph: proj.glyph });
     }
   }
@@ -170,10 +183,16 @@ export function loadAllProjects(configPath = "potts.toml"): ProjectConfig[] {
     const id = `${toml.github.owner}-${toml.github.repo}`;
     if (!results.find((p) => p.id === id)) {
       const name = toml.github.repo;
-      const base = buildAppConfig(toml.github, toml.coordinator, toml.agent ?? {}, githubToken);
+      const base = buildAppConfig(toml.github, toml.coordinator, toml.agent ?? {}, githubToken, skillsDir);
       results.push({ ...base, id, name });
     }
   }
 
   return results;
+}
+
+function resolveSkillsDir(configuredDir: string | undefined, resolvedConfigPath: string): string {
+  return configuredDir
+    ? resolve(dirname(resolvedConfigPath), configuredDir)
+    : resolve(dirname(resolvedConfigPath), "skills");
 }

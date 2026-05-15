@@ -1,20 +1,86 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { rm } from "node:fs/promises";
+import { relative, resolve } from "node:path";
+import { promisify } from "node:util";
 import type { AppConfig } from "../config.js";
 import type { IssueRef } from "../types.js";
 
-function runGit(config: AppConfig, args: string[]): string {
-  const result = spawnSync("git", args, {
-    cwd: config.workspacePath,
-    encoding: "utf8"
-  });
+const execFileAsync = promisify(execFile);
+const REQUIRED_PR_BODY_SECTIONS = ["What changed", "Why", "How verified", "Risks"] as const;
 
-  if (result.status === 0) {
-    return (result.stdout ?? "").trim();
+export interface PrBodyValidationResult {
+  ok: boolean;
+  missing: string[];
+}
+
+async function runGit(config: AppConfig, args: string[]): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync("git", args, {
+      cwd: config.workspacePath,
+      encoding: "utf8"
+    });
+    return (stdout ?? "").trim();
+  } catch (err: any) {
+    const stderr = (err.stderr ?? "").trim();
+    const stdout = (err.stdout ?? "").trim();
+    throw new Error(`git ${args.join(" ")} failed: ${stderr || stdout || "unknown error"}`);
+  }
+}
+
+const UNTRACKED_OVERWRITE_MARKER = "The following untracked working tree files would be overwritten by merge:";
+
+export function parseUntrackedOverwritePaths(errorMessage: string): string[] {
+  const markerIndex = errorMessage.indexOf(UNTRACKED_OVERWRITE_MARKER);
+  if (markerIndex < 0) {
+    return [];
   }
 
-  const stderr = (result.stderr ?? "").trim();
-  const stdout = (result.stdout ?? "").trim();
-  throw new Error(`git ${args.join(" ")} failed: ${stderr || stdout || "unknown error"}`);
+  const afterMarker = errorMessage.slice(markerIndex + UNTRACKED_OVERWRITE_MARKER.length);
+  const lines = afterMarker.split(/\r?\n/);
+  const paths: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      continue;
+    }
+    if (trimmed.startsWith("Please move or remove")) {
+      break;
+    }
+    if (trimmed === "Aborting") {
+      break;
+    }
+    paths.push(trimmed);
+  }
+
+  return paths;
+}
+
+async function removeRepoRelativePath(config: AppConfig, repoRelativePath: string): Promise<void> {
+  const absolute = resolve(config.workspacePath, repoRelativePath);
+  const rel = relative(config.workspacePath, absolute);
+  if (!rel || rel.startsWith("..") || rel === ".") {
+    return;
+  }
+  await rm(absolute, { force: true, recursive: true });
+}
+
+async function mergeRemoteBaseWithRecovery(config: AppConfig, baseBranch: string): Promise<void> {
+  try {
+    await runGit(config, ["merge", "--ff-only", `${config.gitRemote}/${baseBranch}`]);
+  } catch (err: any) {
+    const message = String(err?.message ?? "");
+    const conflictingPaths = parseUntrackedOverwritePaths(message);
+    if (conflictingPaths.length === 0) {
+      throw err;
+    }
+
+    for (const path of conflictingPaths) {
+      await removeRepoRelativePath(config, path);
+    }
+
+    await runGit(config, ["merge", "--ff-only", `${config.gitRemote}/${baseBranch}`]);
+  }
 }
 
 function slugify(value: string): string {
@@ -25,41 +91,46 @@ function slugify(value: string): string {
     .slice(0, 40);
 }
 
-function branchExists(config: AppConfig, branch: string): boolean {
-  return (
-    spawnSync("git", ["show-ref", "--verify", `refs/heads/${branch}`], {
-      cwd: config.workspacePath,
-      stdio: "ignore"
-    }).status === 0
-  );
+async function branchExists(config: AppConfig, branch: string): Promise<boolean> {
+  try {
+    await execFileAsync("git", ["show-ref", "--verify", `refs/heads/${branch}`], {
+      cwd: config.workspacePath
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-function remoteBranchExists(config: AppConfig, branch: string): boolean {
-  return (
-    spawnSync("git", ["ls-remote", "--exit-code", "--heads", config.gitRemote, branch], {
-      cwd: config.workspacePath,
-      stdio: "ignore"
-    }).status === 0
-  );
+async function remoteBranchExists(config: AppConfig, branch: string): Promise<boolean> {
+  try {
+    await execFileAsync("git", ["ls-remote", "--exit-code", "--heads", config.gitRemote, branch], {
+      cwd: config.workspacePath
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-function remoteHeadBranch(config: AppConfig): string | null {
-  const output = runGit(config, ["symbolic-ref", "--short", `refs/remotes/${config.gitRemote}/HEAD`]);
-  if (!output) {
+async function remoteHeadBranch(config: AppConfig): Promise<string | null> {
+  try {
+    const output = await runGit(config, ["symbolic-ref", "--short", `refs/remotes/${config.gitRemote}/HEAD`]);
+    if (!output) return null;
+    const parts = output.split("/");
+    return parts[parts.length - 1] || null;
+  } catch {
     return null;
   }
-
-  const parts = output.split("/");
-  return parts[parts.length - 1] || null;
 }
 
-export function resolveBaseBranch(config: AppConfig): string {
-  if (branchExists(config, config.baseBranch)) {
+export async function resolveBaseBranch(config: AppConfig): Promise<string> {
+  if (await branchExists(config, config.baseBranch)) {
     return config.baseBranch;
   }
 
   try {
-    const current = runGit(config, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    const current = await runGit(config, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
     if (current) {
       return current;
     }
@@ -68,7 +139,7 @@ export function resolveBaseBranch(config: AppConfig): string {
   }
 
   try {
-    const remoteHead = remoteHeadBranch(config);
+    const remoteHead = await remoteHeadBranch(config);
     if (remoteHead) {
       return remoteHead;
     }
@@ -77,10 +148,8 @@ export function resolveBaseBranch(config: AppConfig): string {
   }
 
   try {
-    const branches = runGit(config, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
+    const output = await runGit(config, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]);
+    const branches = output.split("\n").map((line) => line.trim()).filter(Boolean);
     if (branches.length > 0) {
       return branches[0]!;
     }
@@ -96,10 +165,10 @@ export function issueBranchName(issue: IssueRef): string {
   return `issue-${issue.number}-${titleSlug}`;
 }
 
-export function ensureBranch(config: AppConfig, branch: string): void {
+export async function ensureBranch(config: AppConfig, branch: string): Promise<void> {
   let current = "";
   try {
-    current = runGit(config, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
+    current = await runGit(config, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   } catch {
     current = "";
   }
@@ -108,73 +177,89 @@ export function ensureBranch(config: AppConfig, branch: string): void {
     return;
   }
 
-  const exists = spawnSync("git", ["rev-parse", "--verify", branch], {
-    cwd: config.workspacePath,
-    stdio: "ignore"
-  }).status === 0;
+  let exists = false;
+  try {
+    await execFileAsync("git", ["rev-parse", "--verify", branch], { cwd: config.workspacePath });
+    exists = true;
+  } catch {
+    exists = false;
+  }
 
   if (exists) {
-    runGit(config, ["checkout", branch]);
+    await runGit(config, ["checkout", branch]);
     return;
   }
 
-  const baseBranch = resolveBaseBranch(config);
-  if (remoteBranchExists(config, baseBranch)) {
-    runGit(config, ["fetch", config.gitRemote, baseBranch]);
-    if (!branchExists(config, baseBranch)) {
-      runGit(config, ["checkout", "-b", baseBranch, `${config.gitRemote}/${baseBranch}`]);
+  const baseBranch = await resolveBaseBranch(config);
+  if (await remoteBranchExists(config, baseBranch)) {
+    await runGit(config, ["fetch", config.gitRemote, baseBranch]);
+    if (!(await branchExists(config, baseBranch))) {
+      await runGit(config, ["checkout", "-b", baseBranch, `${config.gitRemote}/${baseBranch}`]);
     } else {
-      runGit(config, ["checkout", baseBranch]);
-      runGit(config, ["merge", "--ff-only", `${config.gitRemote}/${baseBranch}`]);
+      await runGit(config, ["checkout", baseBranch]);
+      await mergeRemoteBaseWithRecovery(config, baseBranch);
     }
-  } else if (branchExists(config, baseBranch)) {
-    runGit(config, ["checkout", baseBranch]);
+  } else if (await branchExists(config, baseBranch)) {
+    await runGit(config, ["checkout", baseBranch]);
   }
 
-  runGit(config, ["checkout", "-b", branch]);
+  await runGit(config, ["checkout", "-b", branch]);
 }
 
 /** Returns true if `branch` has at least one commit not in `baseBranch`. */
-export function isBranchAheadOfBase(config: AppConfig, branch: string, baseBranch: string): boolean {
+export async function isBranchAheadOfBase(config: AppConfig, branch: string, baseBranch: string): Promise<boolean> {
   try {
-    const result = spawnSync("git", ["rev-list", "--count", `${baseBranch}..${branch}`], {
-      cwd: config.workspacePath,
-      encoding: "utf8"
-    });
-    if (result.status !== 0) return false;
-    return parseInt((result.stdout ?? "").trim(), 10) > 0;
+    const output = await runGit(config, ["rev-list", "--count", `${baseBranch}..${branch}`]);
+    return parseInt(output, 10) > 0;
   } catch {
     return false;
   }
 }
 
-export function checkoutBaseBranch(config: AppConfig): void {
-  const baseBranch = resolveBaseBranch(config);
-  if (remoteBranchExists(config, baseBranch)) {
-    runGit(config, ["fetch", config.gitRemote, baseBranch]);
-    if (!branchExists(config, baseBranch)) {
-      runGit(config, ["checkout", "-b", baseBranch, `${config.gitRemote}/${baseBranch}`]);
+export async function checkoutBaseBranch(config: AppConfig): Promise<void> {
+  const baseBranch = await resolveBaseBranch(config);
+  if (await remoteBranchExists(config, baseBranch)) {
+    await runGit(config, ["fetch", config.gitRemote, baseBranch]);
+    if (!(await branchExists(config, baseBranch))) {
+      await runGit(config, ["checkout", "-b", baseBranch, `${config.gitRemote}/${baseBranch}`]);
       return;
     }
-    runGit(config, ["checkout", baseBranch]);
-    runGit(config, ["merge", "--ff-only", `${config.gitRemote}/${baseBranch}`]);
+    await runGit(config, ["checkout", baseBranch]);
+    await mergeRemoteBaseWithRecovery(config, baseBranch);
     return;
   }
 
-  runGit(config, ["checkout", baseBranch]);
+  await runGit(config, ["checkout", baseBranch]);
 }
 
-export function commitAllChanges(config: AppConfig, message: string): boolean {
-  const status = runGit(config, ["status", "--porcelain"]);
+export async function commitAllChanges(config: AppConfig, message: string, body?: string): Promise<boolean> {
+  const status = await runGit(config, ["status", "--porcelain"]);
   if (!status) {
     return false;
   }
 
-  runGit(config, ["add", "-A"]);
-  runGit(config, ["commit", "-m", message]);
+  await runGit(config, ["add", "-A"]);
+  const args = ["commit", "-m", message];
+  if (body?.trim()) {
+    args.push("-m", body);
+  }
+  await runGit(config, args);
   return true;
 }
 
-export function pushBranch(config: AppConfig, branch: string): void {
-  runGit(config, ["push", "-u", config.gitRemote, branch]);
+export function validatePrBodySections(body: string): PrBodyValidationResult {
+  const missing = REQUIRED_PR_BODY_SECTIONS.filter((section) => {
+    const pattern = new RegExp(`^#{0,6}\\s*${section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "im");
+    return !pattern.test(body);
+  });
+
+  return { ok: missing.length === 0, missing };
+}
+
+export async function getHeadCommitMessage(config: AppConfig): Promise<string> {
+  return runGit(config, ["log", "-1", "--pretty=%B"]);
+}
+
+export async function pushBranch(config: AppConfig, branch: string): Promise<void> {
+  await runGit(config, ["push", "-u", config.gitRemote, branch]);
 }

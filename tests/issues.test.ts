@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { findActiveIssue, pickNextTodoIssue } from "../src/github/issues.js";
+import { describe, expect, it, vi } from "vitest";
+import { findActiveIssue, pickNextTodoIssue, setPipelineStage } from "../src/github/issues.js";
 
 describe("issue queue rules", () => {
   it("picks the highest priority todo, then oldest", () => {
@@ -19,5 +19,77 @@ describe("issue queue rules", () => {
     ]);
 
     expect(active?.number).toBe(2);
+  });
+});
+
+describe("setPipelineStage", () => {
+  it("continues when createLabel is forbidden but target label already exists", async () => {
+    const createLabel = vi.fn().mockRejectedValue({ status: 403 });
+    const setLabels = vi.fn().mockResolvedValue({});
+    const client = { issues: { createLabel, setLabels } } as any;
+
+    const applied = await setPipelineStage(
+      client,
+      { githubOwner: "bsyonline", githubRepo: "potts-spaces" } as any,
+      {
+        number: 6,
+        title: "example",
+        labels: ["pipeline:todo", "enhancement"],
+        createdAt: "2026-05-02T00:00:00Z",
+        htmlUrl: "https://example.test/issues/6"
+      },
+      "dev"
+    );
+
+    expect(applied).toBe(true);
+    expect(createLabel).toHaveBeenCalledTimes(1);
+    expect(setLabels).toHaveBeenCalledWith(
+      expect.objectContaining({
+        issue_number: 6,
+        labels: ["enhancement", "pipeline:dev"]
+      })
+    );
+  });
+
+  it("throws actionable error when token cannot create missing stage labels", async () => {
+    const createLabel = vi.fn().mockRejectedValue({ status: 403 });
+    const setLabels = vi.fn().mockRejectedValue({ status: 422 });
+    const client = { issues: { createLabel, setLabels } } as any;
+
+    await expect(
+      setPipelineStage(
+        client,
+        { githubOwner: "bsyonline", githubRepo: "potts-spaces" } as any,
+        {
+          number: 7,
+          title: "example",
+          labels: ["pipeline:todo"],
+          createdAt: "2026-05-02T00:00:00Z",
+          htmlUrl: "https://example.test/issues/7"
+        },
+        "review"
+      )
+    ).rejects.toThrow("Create pipeline labels in the repository first");
+  });
+
+  it("returns false when token cannot modify issue labels", async () => {
+    const createLabel = vi.fn().mockRejectedValue({ status: 403 });
+    const setLabels = vi.fn().mockRejectedValue({ status: 403 });
+    const client = { issues: { createLabel, setLabels } } as any;
+
+    const applied = await setPipelineStage(
+      client,
+      { githubOwner: "bsyonline", githubRepo: "potts-spaces" } as any,
+      {
+        number: 9,
+        title: "example",
+        labels: ["pipeline:todo"],
+        createdAt: "2026-05-02T00:00:00Z",
+        htmlUrl: "https://example.test/issues/9"
+      },
+      "dev"
+    );
+
+    expect(applied).toBe(false);
   });
 });

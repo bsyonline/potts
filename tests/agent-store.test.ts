@@ -210,6 +210,37 @@ describe("AgentStore — issue agent overrides", () => {
     expect(store.deleteIssueAgentOverride(99, "dev")).toBe(false);
   });
 
+  it("bindIssueContext pins dev and fix to the same agent", () => {
+    const dev = store.createAgent({
+      name: "dev-owner",
+      role: "developer",
+      prompt: null,
+      backend: "codex",
+      model: null,
+      skills: [],
+    });
+
+    store.bindIssueContext(88, "dev", dev.id);
+
+    expect(store.getIssueAgentOverride(88, "dev")?.agentId).toBe(dev.id);
+    expect(store.getIssueAgentOverride(88, "fix")?.agentId).toBe(dev.id);
+  });
+
+  it("bindIssueContext pins review to the same reviewer agent", () => {
+    const reviewer = store.createAgent({
+      name: "review-owner",
+      role: "reviewer",
+      prompt: null,
+      backend: "claude",
+      model: "claude-sonnet-4-6",
+      skills: [],
+    });
+
+    store.bindIssueContext(99, "review", reviewer.id);
+
+    expect(store.getIssueAgentOverride(99, "review")?.agentId).toBe(reviewer.id);
+  });
+
   it("repairs overrides whose foreign key points at migrated agents_old", () => {
     const db = new DatabaseSync(LEGACY_DB_PATH);
     db.exec(`
@@ -309,5 +340,40 @@ describe("AgentStore — stage default skills", () => {
     store.setAgentStageDefaultSkill(agent.id, "dev", "/a.md");
     expect(store.deleteAgentStageDefaultSkill(agent.id, "dev")).toBe(true);
     expect(store.getAgentStageDefaultSkill(agent.id, "dev")).toBeNull();
+  });
+});
+
+describe("AgentStore — issue stage session", () => {
+  it("returns null when no session exists", () => {
+    expect(store.getIssueStageSessionId(1, "dev", 1)).toBeNull();
+  });
+
+  it("stores and reads session id", () => {
+    const agent = store.createAgent({
+      name: "session-owner",
+      role: "developer",
+      prompt: null,
+      backend: "codex",
+      model: null,
+      skills: [],
+    });
+
+    store.setIssueStageSessionId(7, "dev", agent.id, "sess-abc");
+    expect(store.getIssueStageSessionId(7, "dev", agent.id)).toBe("sess-abc");
+  });
+
+  it("upserts session id for same issue/stage/agent", () => {
+    const agent = store.createAgent({
+      name: "session-owner-2",
+      role: "reviewer",
+      prompt: null,
+      backend: "claude",
+      model: null,
+      skills: [],
+    });
+
+    store.setIssueStageSessionId(9, "review", agent.id, "sess-old");
+    store.setIssueStageSessionId(9, "review", agent.id, "sess-new");
+    expect(store.getIssueStageSessionId(9, "review", agent.id)).toBe("sess-new");
   });
 });

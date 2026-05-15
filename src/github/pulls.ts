@@ -54,7 +54,8 @@ export async function ensurePullRequest(
   client: Octokit,
   config: AppConfig,
   issue: IssueRef,
-  headBranch: string
+  headBranch: string,
+  body?: string
 ): Promise<PullRequestRef> {
   const baseBranch = await resolveBaseBranch(client, config);
   const existing = await findOpenPullRequest(client, config, headBranch);
@@ -68,7 +69,7 @@ export async function ensurePullRequest(
     title: `Issue #${issue.number}: ${issue.title}`,
     head: headBranch,
     base: baseBranch,
-    body: `Closes #${issue.number}`
+    body: body?.trim() ? `${body.trim()}\n\nCloses #${issue.number}` : `Closes #${issue.number}`
   });
 
   return {

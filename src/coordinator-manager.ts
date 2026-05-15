@@ -4,7 +4,7 @@ import { loadAllProjects } from './config.js'
 import { TaskStore } from './storage/task-store.js'
 import { AgentStore } from './storage/agent-store.js'
 import { join, dirname } from 'node:path'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { parse as parseToml } from 'smol-toml'
 import type { AgentRole } from './types.js'
 
@@ -14,6 +14,71 @@ const TOML_ROLE_TO_AGENT_ROLE: Record<string, AgentRole> = {
   dev:    'developer',
   review: 'reviewer',
   fix:    'fixer',
+}
+
+type StageSkillMap = {
+  brainstorm: string[]
+  dev: string[]
+  plan: string[]
+  review: string[]
+  fix: string[]
+}
+
+function pipelineSkillMap(skillsDir: string): StageSkillMap {
+  return {
+    brainstorm: [join(skillsDir, 'brainstorming-pipeline', 'SKILL.md')],
+    dev: [
+      join(skillsDir, 'test-driven-development-pipeline', 'SKILL.md'),
+      join(skillsDir, 'finishing-a-development-branch-pipeline', 'SKILL.md'),
+    ],
+    plan: [join(skillsDir, 'writing-plans-pipeline', 'SKILL.md')],
+    review: [join(skillsDir, 'requesting-code-review-pipeline', 'SKILL.md')],
+    fix: [
+      join(skillsDir, 'receiving-code-review-pipeline', 'SKILL.md'),
+      join(skillsDir, 'systematic-debugging-pipeline', 'SKILL.md'),
+    ],
+  }
+}
+
+export function ensurePipelineStageSkills(agentStore: AgentStore, skillsDir: string): void {
+  const map = pipelineSkillMap(skillsDir)
+  const agents = agentStore.listAgents()
+
+  for (const agent of agents) {
+    const desiredStages: Array<keyof StageSkillMap> = []
+
+    if (agent.role === 'brainstormer') desiredStages.push('brainstorm')
+    if (agent.role === 'developer') desiredStages.push('dev', 'fix')
+    if (agent.role === 'planner') desiredStages.push('plan')
+    if (agent.role === 'reviewer') desiredStages.push('review')
+    if (agent.role === 'fixer') desiredStages.push('fix')
+
+    if (desiredStages.length === 0) continue
+
+    const nextSkills = [...agent.skills]
+    let changedSkills = false
+
+    for (const stage of desiredStages) {
+      const skillPaths = map[stage].filter((skillPath) => existsSync(skillPath))
+      if (skillPaths.length === 0) continue
+
+      for (const skillPath of skillPaths) {
+        if (!nextSkills.includes(skillPath)) {
+          nextSkills.push(skillPath)
+          changedSkills = true
+        }
+      }
+
+      const currentDefault = agentStore.getAgentStageDefaultSkill(agent.id, stage)
+      if (!currentDefault || !existsSync(currentDefault)) {
+        agentStore.setAgentStageDefaultSkill(agent.id, stage, skillPaths[0]!)
+      }
+    }
+
+    if (changedSkills) {
+      agentStore.updateAgent(agent.id, { skills: nextSkills })
+    }
+  }
 }
 
 function migrateTomlAgents(agentStore: AgentStore, tomlPath: string): void {
@@ -87,6 +152,7 @@ export class CoordinatorManager {
       const taskStore = new TaskStore(p.coordinatorDbPath)
       const agentStore = new AgentStore(join(dirname(p.coordinatorDbPath), 'agents.sqlite'))
       migrateTomlAgents(agentStore, tomlPath)
+      ensurePipelineStageSkills(agentStore, p.skillsDir)
       const coordinator = new Coordinator(p, agentStore, (event) => {
         this.emit(p.id, event)
       })
@@ -160,6 +226,7 @@ export class CoordinatorManager {
     if (this.entries.has(config.id)) return  // already registered
     const taskStore = new TaskStore(config.coordinatorDbPath)
     const agentStore = new AgentStore(join(dirname(config.coordinatorDbPath), 'agents.sqlite'))
+    ensurePipelineStageSkills(agentStore, config.skillsDir)
     const coordinator = new Coordinator(config, agentStore, (event) => {
       this.emit(config.id, event)
     })

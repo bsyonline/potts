@@ -36,8 +36,32 @@ backend = "codex"
     expect(config.agentIdleTimeoutMs).toBe(300000);
     expect(config.agentMaxRetries).toBe(3);
     expect(config.maxReviewFixLoops).toBe(3);
+    expect(config.skillsDir).toBe(join(tmpDir, "skills"));
     expect(config.reviewCommand).toContain("codex");
     expect(config.fixCommand).toContain("codex");
+  });
+
+  it("loads skills dir relative to the config file", () => {
+    tmpDir = mkdtempSync(join(tmpdir(), "potts-test-"));
+    writeFileSync(join(tmpDir, "potts.toml"), `
+[skills]
+dir = "../potts-skills"
+
+[github]
+owner = "owner"
+repo  = "repo"
+
+[coordinator]
+workspace = "/tmp/ws"
+
+[agent]
+backend = "codex"
+`);
+    process.env.GITHUB_TOKEN = "token";
+
+    const config = loadConfig(join(tmpDir, "potts.toml"));
+
+    expect(config.skillsDir).toBe(join(tmpDir, "..", "potts-skills"));
   });
 
   it("per-stage model override applies to review and fix commands", () => {
@@ -92,25 +116,32 @@ describe("BACKENDS", () => {
     expect(Object.keys(BACKENDS).sort()).toEqual(["claude", "codex", "opencode"]);
   });
 
-  it("codex ignores model", () => {
-    const cmd = BACKENDS.codex("anything");
+  it("codex includes model when provided", () => {
+    const cmd = BACKENDS.codex("gpt-4o");
     expect(cmd).toContain("codex exec");
-    expect(cmd).toContain("$AGENT_PROMPT");
-    expect(cmd).not.toContain("anything");
+    expect(cmd).toContain("-- \"$AGENT_PROMPT\"");
+    expect(cmd).toContain("--model gpt-4o");
+  });
+
+  it("codex omits --model when not provided", () => {
+    const cmd = BACKENDS.codex();
+    expect(cmd).toContain("codex exec");
+    expect(cmd).toContain("-- \"$AGENT_PROMPT\"");
+    expect(cmd).not.toContain("--model");
   });
 
   it("opencode includes model when provided", () => {
     const cmd = BACKENDS.opencode("claude-sonnet-4-6");
     expect(cmd).toContain("opencode run");
     expect(cmd).toContain("claude-sonnet-4-6");
-    expect(cmd).toContain("$AGENT_PROMPT");
+    expect(cmd).toContain("-- \"$AGENT_PROMPT\"");
   });
 
   it("opencode omits --model when not provided", () => {
     const cmd = BACKENDS.opencode();
     expect(cmd).toContain("opencode run");
     expect(cmd).not.toContain("--model");
-    expect(cmd).toContain("$AGENT_PROMPT");
+    expect(cmd).toContain("-- \"$AGENT_PROMPT\"");
   });
 
   it("claude includes model when provided", () => {
@@ -118,7 +149,7 @@ describe("BACKENDS", () => {
     expect(cmd).toContain("claude");
     expect(cmd).toContain("--dangerously-skip-permissions");
     expect(cmd).toContain("claude-opus-4-7");
-    expect(cmd).toContain("$AGENT_PROMPT");
+    expect(cmd).toContain("-p -- \"$AGENT_PROMPT\"");
   });
 
   it("claude omits --model when not provided", () => {
@@ -126,7 +157,7 @@ describe("BACKENDS", () => {
     expect(cmd).toContain("claude");
     expect(cmd).toContain("--dangerously-skip-permissions");
     expect(cmd).not.toContain("--model");
-    expect(cmd).toContain("$AGENT_PROMPT");
+    expect(cmd).toContain("-p -- \"$AGENT_PROMPT\"");
   });
 });
 
@@ -135,25 +166,32 @@ describe("BACKENDS", () => {
     expect(Object.keys(BACKENDS).sort()).toEqual(["claude", "codex", "opencode"]);
   });
 
-  it("codex ignores model", () => {
-    const cmd = BACKENDS.codex("anything");
+  it("codex includes model when provided", () => {
+    const cmd = BACKENDS.codex("gpt-4o");
     expect(cmd).toContain("codex exec");
-    expect(cmd).toContain("$AGENT_PROMPT");
-    expect(cmd).not.toContain("anything");
+    expect(cmd).toContain("-- \"$AGENT_PROMPT\"");
+    expect(cmd).toContain("--model gpt-4o");
+  });
+
+  it("codex omits --model when not provided", () => {
+    const cmd = BACKENDS.codex();
+    expect(cmd).toContain("codex exec");
+    expect(cmd).toContain("-- \"$AGENT_PROMPT\"");
+    expect(cmd).not.toContain("--model");
   });
 
   it("opencode includes model when provided", () => {
     const cmd = BACKENDS.opencode("claude-sonnet-4-6");
     expect(cmd).toContain("opencode run");
     expect(cmd).toContain("claude-sonnet-4-6");
-    expect(cmd).toContain("$AGENT_PROMPT");
+    expect(cmd).toContain("-- \"$AGENT_PROMPT\"");
   });
 
   it("opencode omits --model when not provided", () => {
     const cmd = BACKENDS.opencode();
     expect(cmd).toContain("opencode run");
     expect(cmd).not.toContain("--model");
-    expect(cmd).toContain("$AGENT_PROMPT");
+    expect(cmd).toContain("-- \"$AGENT_PROMPT\"");
   });
 
   it("claude includes model when provided", () => {
@@ -161,7 +199,7 @@ describe("BACKENDS", () => {
     expect(cmd).toContain("claude");
     expect(cmd).toContain("--dangerously-skip-permissions");
     expect(cmd).toContain("claude-opus-4-7");
-    expect(cmd).toContain("$AGENT_PROMPT");
+    expect(cmd).toContain("-p -- \"$AGENT_PROMPT\"");
   });
 
   it("claude omits --model when not provided", () => {
@@ -169,6 +207,6 @@ describe("BACKENDS", () => {
     expect(cmd).toContain("claude");
     expect(cmd).toContain("--dangerously-skip-permissions");
     expect(cmd).not.toContain("--model");
-    expect(cmd).toContain("$AGENT_PROMPT");
+    expect(cmd).toContain("-p -- \"$AGENT_PROMPT\"");
   });
 });

@@ -1,48 +1,57 @@
 import type { PipelineStage } from "../types.js";
 
 export type SkillSelectionReason =
-  | "manual_override"
   | "stage_default"
-  | "first_available"
+  | "stage_required_fallback"
   | "no_skill";
 
 export interface SkillSelectionInput {
   stage: PipelineStage;
   agentSkills: string[];
-  stageDefaultSkill?: string | null;
+  stageDefaultSkill?: string | string[] | null;
+  requiredStageSkill?: string | string[] | null;
   manualOverrideSkill?: string | null;
   isReadable: (path: string) => boolean;
 }
 
 export interface SkillSelectionResult {
   selectedSkill: string | null;
+  selectedSkills: string[];
   reason: SkillSelectionReason;
   fallback: boolean;
 }
 
 export function selectSkillForRun(input: SkillSelectionInput): SkillSelectionResult {
-  const hasSkill = (path?: string | null) => Boolean(path && input.agentSkills.includes(path) && input.isReadable(path));
+  const normalizeCandidates = (value?: string | string[] | null): string[] =>
+    Array.isArray(value) ? value : value ? [value] : [];
+  const readableCandidates = (value?: string | string[] | null): string[] => {
+    const candidates = normalizeCandidates(value);
+    const readable = candidates.filter((path) => input.isReadable(path));
+    return readable.length === candidates.length ? readable : [];
+  };
 
-  if (hasSkill(input.manualOverrideSkill)) {
-    return { selectedSkill: input.manualOverrideSkill!, reason: "manual_override", fallback: false };
+  const stageDefaultSkills = readableCandidates(input.stageDefaultSkill);
+  if (stageDefaultSkills.length > 0) {
+    const requiredExtras = readableCandidates(input.requiredStageSkill)
+      .filter((path) => !stageDefaultSkills.includes(path));
+    const selectedSkills = [...stageDefaultSkills, ...requiredExtras];
+    return { selectedSkill: selectedSkills[0]!, selectedSkills, reason: "stage_default", fallback: false };
   }
 
-  if (hasSkill(input.stageDefaultSkill)) {
-    return { selectedSkill: input.stageDefaultSkill!, reason: "stage_default", fallback: false };
-  }
-
-  const first = input.agentSkills.find((path) => input.isReadable(path));
-  if (first) {
+  const requiredStageSkills = readableCandidates(input.requiredStageSkill);
+  if (requiredStageSkills.length > 0) {
     return {
-      selectedSkill: first,
-      reason: "first_available",
-      fallback: Boolean(input.stageDefaultSkill || input.manualOverrideSkill),
+      selectedSkill: requiredStageSkills[0]!,
+      selectedSkills: requiredStageSkills,
+      reason: "stage_required_fallback",
+      fallback: true,
     };
   }
 
   return {
     selectedSkill: null,
+    selectedSkills: [],
     reason: "no_skill",
-    fallback: Boolean(input.stageDefaultSkill || input.manualOverrideSkill),
+    fallback: Boolean(input.stageDefaultSkill || input.requiredStageSkill || input.manualOverrideSkill),
   };
 }

@@ -1,1 +1,28 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+out/
+
+# Local runtime state
+.potts/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.log
+
+# OS/editor artifacts
+.DS_Store
+*.textClipping
+
+# Tool caches
+.vite/
+coverage/
+
+# Local worktrees
 .worktrees/
+
+.potts/
+
+**/*.zip

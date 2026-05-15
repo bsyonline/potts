@@ -70,6 +70,13 @@ interface StageDefaultSkillRow {
   skill_path: string;
 }
 
+interface IssueStageSessionRow {
+  issue_number: number;
+  stage: string;
+  agent_id: number;
+  session_id: string;
+}
+
 interface TableInfoRow {
   name: string;
 }
@@ -157,6 +164,14 @@ export class AgentStore {
           skill_path TEXT    NOT NULL,
           PRIMARY KEY (agent_id, stage)
         );
+
+        CREATE TABLE IF NOT EXISTS issue_stage_session (
+          issue_number INTEGER NOT NULL,
+          stage        TEXT    NOT NULL,
+          agent_id     INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          session_id   TEXT    NOT NULL,
+          PRIMARY KEY (issue_number, stage, agent_id)
+        );
       `);
     } else {
       this.db.exec(`
@@ -190,6 +205,14 @@ export class AgentStore {
           stage      TEXT    NOT NULL,
           skill_path TEXT    NOT NULL,
           PRIMARY KEY (agent_id, stage)
+        );
+
+        CREATE TABLE IF NOT EXISTS issue_stage_session (
+          issue_number INTEGER NOT NULL,
+          stage        TEXT    NOT NULL,
+          agent_id     INTEGER NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+          session_id   TEXT    NOT NULL,
+          PRIMARY KEY (issue_number, stage, agent_id)
         );
       `);
     }
@@ -384,11 +407,45 @@ export class AgentStore {
       .run(issueNumber, stage, agentId);
   }
 
+  /**
+   * Persist stage-to-agent continuity for a given issue.
+   * - dev run pins both dev and fix to the same agent (A develops, A fixes)
+   * - review run pins review to the same agent (B reviews, B re-reviews)
+   */
+  bindIssueContext(issueNumber: number, stage: PipelineStage, agentId: number): void {
+    if (stage === "dev") {
+      this.setIssueAgentOverride(issueNumber, "dev", agentId);
+      this.setIssueAgentOverride(issueNumber, "fix", agentId);
+      return;
+    }
+
+    if (stage === "review") {
+      this.setIssueAgentOverride(issueNumber, "review", agentId);
+    }
+  }
+
   deleteIssueAgentOverride(issueNumber: number, stage: PipelineStage): boolean {
     const result = this.db
       .prepare("DELETE FROM issue_agent_override WHERE issue_number=? AND stage=?")
       .run(issueNumber, stage);
     return result.changes > 0;
+  }
+
+  getIssueStageSessionId(issueNumber: number, stage: PipelineStage, agentId: number): string | null {
+    const row = this.db
+      .prepare("SELECT session_id FROM issue_stage_session WHERE issue_number=? AND stage=? AND agent_id=?")
+      .get(issueNumber, stage, agentId) as Pick<IssueStageSessionRow, "session_id"> | undefined;
+    return row?.session_id ?? null;
+  }
+
+  setIssueStageSessionId(issueNumber: number, stage: PipelineStage, agentId: number, sessionId: string): void {
+    this.db
+      .prepare(
+        `INSERT INTO issue_stage_session (issue_number, stage, agent_id, session_id)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(issue_number, stage, agent_id) DO UPDATE SET session_id=excluded.session_id`
+      )
+      .run(issueNumber, stage, agentId, sessionId);
   }
 
   // ── stage default skills ──────────────────────────────────────────────────

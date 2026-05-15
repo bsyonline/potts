@@ -1,11 +1,10 @@
 import React, { useState, useCallback } from 'react'
-import type { IssueUI, ProjectInfo, AgentRole, AgentRoleConfig, AgentDefinitionUI, AgentDefinitionInput, SkillInfo } from '../../../electron/ipc/ipc-types'
+import type { IssueUI, ProjectInfo, AgentRole, AgentRoleConfig, AgentDefinitionUI, AgentDefinitionInput } from '../../../electron/ipc/ipc-types'
 import { Icon, Pill, Avatar, Topbar } from '../ui'
 import type { SimAgent, ActivityEvent } from '../../hooks/useSimulation'
-import { useSettings, useAgents, useSkills, usePipelineConfig, useAgentStore } from '../../hooks/useIpc'
+import { useSettings, useAgents, usePipelineConfig, useAgentStore, usePipelineSkillsStatus } from '../../hooks/useIpc'
 import { formatAgentModelDisplay } from './agent-model-display'
 import { CUSTOM_MODEL_VALUE, getCustomModelInputValue, getModelSelectValue } from './agent-model-selection'
-import { getSkillDisplayName } from './agent-skill-labels'
 
 // ── Activity Timeline ─────────────────────────────────────────────
 export const ActivityView = ({ activity, agents }: { activity: ActivityEvent[]; agents: SimAgent[] }) => {
@@ -217,36 +216,28 @@ const BACKEND_MODELS: Record<Backend, string[]> = {
 
 const BACKEND_COMMANDS: Record<Backend, (model?: string) => string> = {
   claude:   (m?) => m
-    ? `claude --dangerously-skip-permissions --model ${m} -p "$AGENT_PROMPT"`
-    : `claude --dangerously-skip-permissions -p "$AGENT_PROMPT"`,
+    ? `claude --dangerously-skip-permissions --model ${m} -p -- "$AGENT_PROMPT"`
+    : `claude --dangerously-skip-permissions -p -- "$AGENT_PROMPT"`,
   codex:    (m?) => m
-    ? `codex exec --ignore-user-config --ignore-rules --full-auto --model ${m} "$AGENT_PROMPT"`
-    : `codex exec --ignore-user-config --ignore-rules --full-auto "$AGENT_PROMPT"`,
+    ? `codex exec --ignore-user-config --ignore-rules --full-auto --model ${m} -- "$AGENT_PROMPT"`
+    : `codex exec --ignore-user-config --ignore-rules --full-auto -- "$AGENT_PROMPT"`,
   opencode: (m?) => m
-    ? `opencode run --dangerously-skip-permissions --model ${m} "$AGENT_PROMPT"`
-    : `opencode run --dangerously-skip-permissions "$AGENT_PROMPT"`,
-}
-
-function isSkillCompatibleWithBackend(path: string, backend: Backend): boolean {
-  if (path.includes('/.claude/')) return backend === 'claude'
-  if (path.includes('/.codex/')) return backend === 'codex' || backend === 'opencode'
-  return true
+    ? `opencode run --dangerously-skip-permissions --model ${m} -- "$AGENT_PROMPT"`
+    : `opencode run --dangerously-skip-permissions -- "$AGENT_PROMPT"`,
 }
 
 interface AgentModalProps {
   agent?: AgentDefinitionUI
-  skills: SkillInfo[]
   onSave: (input: AgentDefinitionInput) => void
   onClose: () => void
 }
 
-function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
+function AgentModal({ agent, onSave, onClose }: AgentModalProps) {
   const [name, setName] = useState(agent?.name ?? '')
   const [role, setRole] = useState<string>(agent?.role ?? 'developer')
   const [prompt, setPrompt] = useState(agent?.prompt ?? '')
   const [backend, setBackend] = useState<Backend>((agent?.backend as Backend) ?? 'codex')
   const [model, setModel] = useState<string>(agent?.model ?? BACKEND_MODELS[(agent?.backend as Backend) ?? 'codex'][0] ?? '')
-  const [selectedSkills, setSelectedSkills] = useState<string[]>(agent?.skills ?? [])
 
   const handleBackendChange = (b: Backend) => {
     setBackend(b)
@@ -265,11 +256,6 @@ function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
     setModel(value)
   }
 
-  const visibleSkills = skills.filter((s) => isSkillCompatibleWithBackend(s.path, backend))
-
-  const toggleSkill = (path: string) =>
-    setSelectedSkills((prev) => prev.includes(path) ? prev.filter((p) => p !== path) : [...prev, path])
-
   const handleSave = () => {
     if (!name.trim()) return
     onSave({
@@ -278,7 +264,8 @@ function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
       prompt: prompt.trim() || null,
       backend,
       model: model.trim() || null,
-      skills: selectedSkills.filter((path) => isSkillCompatibleWithBackend(path, backend)),
+      // Runtime pipeline skills are resolved by stage defaults/preflight checks.
+      skills: [],
     })
   }
 
@@ -353,38 +340,6 @@ function AgentModal({ agent, skills, onSave, onClose }: AgentModalProps) {
             />
           </div>
 
-          {visibleSkills.length > 0 && (() => {
-            const groups = visibleSkills.reduce<Record<string, typeof visibleSkills>>((acc, s) => {
-              ;(acc[s.group] ??= []).push(s)
-              return acc
-            }, {})
-            return (
-              <div className="modal-row">
-                <label>Skills</label>
-                <div className="agent-modal-skills">
-                  {Object.entries(groups).map(([group, items]) => (
-                    <div key={group} className="agent-modal-skill-group">
-                      <div className="agent-modal-skill-group-label">{group}</div>
-                      {items.map((s) => {
-                        const active = selectedSkills.includes(s.path)
-                        return (
-                          <button
-                            key={s.path}
-                            type="button"
-                            className={`agent-modal-skill ${active ? 'on' : ''}`}
-                            onClick={() => toggleSkill(s.path)}
-                          >
-                            {s.name}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )
-          })()}
-
         </div>
         <footer className="modal-foot">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
@@ -414,7 +369,6 @@ export const AgentsView = ({
   updateAgent: (id: number, patch: Partial<AgentDefinitionInput>) => Promise<AgentDefinitionUI | null>
   removeAgent: (id: number) => Promise<boolean>
 }) => {
-  const skills = useSkills()
   const [editing, setEditing] = useState<AgentDefinitionUI | null | 'new'>(null)
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
 
@@ -457,7 +411,7 @@ export const AgentsView = ({
 
       {!loading && storedAgents.length === 0 && (
         <div className="muted-text" style={{ padding: 32, textAlign: 'center' }}>
-          No agents yet — create one to assign custom commands, prompts, and skills.
+          No agents yet — create one to assign custom commands and prompts.
         </div>
       )}
 
@@ -487,14 +441,6 @@ export const AgentsView = ({
                 <div><span className="muted-text">Tool</span><code>{agent.backend}</code></div>
                 <div><span className="muted-text">Model</span><code>{displayModel}</code></div>
                 {current && <div><span className="muted-text">Current</span><span>#{current.number} {current.title.slice(0, 28)}{current.title.length > 28 ? '…' : ''}</span></div>}
-                <div>
-                  <span className="muted-text">Skills</span>
-                  <div className="agent-skill-chips">
-                    {agent.skills.length > 0
-                      ? agent.skills.map((s) => <span key={s} className="agent-skill-chip">{getSkillDisplayName(s, skills)}</span>)
-                      : <span className="muted-text">none</span>}
-                  </div>
-                </div>
                 <div className="agent-card-actions">
                   <button className="agent-inline-edit-btn" onClick={() => openEdit(agent)}>Edit</button>
                   <button className="agent-inline-edit-btn agent-inline-delete-btn" onClick={() => setConfirmDelete(agent.id)}>Delete</button>
@@ -508,7 +454,6 @@ export const AgentsView = ({
       {(editing === 'new' || editing) && (
         <AgentModal
           agent={editing === 'new' ? undefined : editing}
-          skills={skills}
           onSave={handleSave}
           onClose={() => setEditing(null)}
         />
@@ -709,6 +654,135 @@ export const SettingsView = ({ project }: { project: ProjectInfo }) => {
           </SettingsBlock>
         )}
       </div>
+    </div>
+  )
+}
+
+export const SkillsView = () => {
+  const { rows, loading, reload, install } = usePipelineSkillsStatus()
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [installingKey, setInstallingKey] = useState<string | null>(null)
+  const [installError, setInstallError] = useState<string | null>(null)
+
+  const copyText = useCallback(async (key: string, text: string) => {
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedKey(key)
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1200)
+    } catch {
+      // Ignore clipboard errors silently.
+    }
+  }, [])
+
+  const handleInstall = useCallback(async (backend: 'claude' | 'codex' | 'opencode', stage: 'dev' | 'review' | 'fix') => {
+    const key = `${backend}:${stage}`
+    setInstallError(null)
+    setInstallingKey(key)
+    try {
+      const result = await install({ backend, stage })
+      if (!result.ok) {
+        setInstallError(result.error ?? `Failed to install ${stage} skill for ${backend}`)
+      }
+    } finally {
+      setInstallingKey(null)
+    }
+  }, [install])
+
+  const grouped = rows.reduce<Record<string, typeof rows>>((acc, row) => {
+    ;(acc[row.backend] ??= []).push(row)
+    return acc
+  }, {})
+
+  return (
+    <div className="view view-settings">
+      <Topbar
+        title="Skills"
+        subtitle="Required pipeline skills only"
+        actions={<button className="btn btn-sm" onClick={reload}><Icon name="refresh" size={12} /> Refresh</button>}
+      />
+
+      {installError && (
+        <div className="sync-error-banner" style={{ marginTop: 8 }}>
+          <Icon name="warning" size={13} />
+          <span>{installError}</span>
+        </div>
+      )}
+
+      {loading && <div className="muted-text" style={{ padding: 24 }}>Loading…</div>}
+
+      {!loading && (
+        <div className="settings-stack">
+          {(['claude', 'codex', 'opencode'] as const).map((backend) => {
+            const items = grouped[backend] ?? []
+            return (
+              <section className="settings-block" key={backend}>
+                <div className="settings-head">
+                  <h3>{backend}</h3>
+                  <p>Install missing skills manually, then click Refresh.</p>
+                </div>
+                <div className="settings-body">
+                  {items.map((row) => (
+                    <div key={`${row.backend}:${row.stage}`} style={{ border: '1px solid var(--line-1)', borderRadius: 8, padding: 10, marginBottom: 10 }}>
+                      <div className="field-row" style={{ marginBottom: 6 }}>
+                        <div className="field-label" style={{ textTransform: 'uppercase' }}>{row.stage}</div>
+                        <div className="field-value mono" style={{ flex: 1 }}>{row.skillName}</div>
+                        <Pill tone={row.installed ? 'success' : 'danger'}>{row.installed ? 'Installed' : 'Missing'}</Pill>
+                      </div>
+
+                      <div className="field-row" style={{ marginBottom: 6 }}>
+                        <div className="field-label">Built-in</div>
+                        <div className="field-value mono" style={{ flex: 1, fontSize: 11 }}>{row.builtInPath}</div>
+                        <Pill tone={row.builtInAvailable ? 'success' : 'danger'}>{row.builtInAvailable ? 'Available' : 'Missing'}</Pill>
+                      </div>
+
+                      {row.resolvedPath && (
+                        <div className="field-row" style={{ marginBottom: 6 }}>
+                          <div className="field-label">Path</div>
+                          <div className="field-value mono" style={{ flex: 1, fontSize: 11 }}>{row.resolvedPath}</div>
+                          <button className="btn btn-sm" onClick={() => copyText(`${row.backend}:${row.stage}:path`, row.resolvedPath)}>
+                            {copiedKey === `${row.backend}:${row.stage}:path` ? 'Copied' : 'Copy path'}
+                          </button>
+                        </div>
+                      )}
+
+                      {!row.installed && row.recommendedInstallPath && row.recommendedInstallCommand && (
+                        <>
+                          <div className="field-row" style={{ marginBottom: 6 }}>
+                            <div className="field-label">Target</div>
+                            <div className="field-value mono" style={{ flex: 1, fontSize: 11 }}>{row.recommendedInstallPath}</div>
+                            <button className="btn btn-sm" onClick={() => copyText(`${row.backend}:${row.stage}:target`, row.recommendedInstallPath!)}>
+                              {copiedKey === `${row.backend}:${row.stage}:target` ? 'Copied' : 'Copy target'}
+                            </button>
+                          </div>
+                          <div className="field-row">
+                            <div className="field-label">Command</div>
+                            <div className="field-value mono" style={{ flex: 1, fontSize: 11 }}>{row.recommendedInstallCommand}</div>
+                            <button className="btn btn-sm" onClick={() => copyText(`${row.backend}:${row.stage}:command`, row.recommendedInstallCommand!)}>
+                              {copiedKey === `${row.backend}:${row.stage}:command` ? 'Copied' : 'Copy command'}
+                            </button>
+                          </div>
+                          <div className="field-row" style={{ marginTop: 6 }}>
+                            <div className="field-label">Install</div>
+                            <div className="field-value" style={{ flex: 1, opacity: 0.7 }}>Install built-in skill to this tool directory.</div>
+                            <button
+                              className="btn btn-primary btn-sm"
+                              disabled={!row.builtInAvailable || installingKey === `${row.backend}:${row.stage}`}
+                              onClick={() => handleInstall(row.backend, row.stage)}
+                            >
+                              {installingKey === `${row.backend}:${row.stage}` ? 'Installing…' : 'Install now'}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }

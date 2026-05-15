@@ -3,7 +3,7 @@ import type { IssueUI, ProjectInfo, AgentDefinitionUI, PipelineStageConfigUI } f
 import { Icon, Pill, Avatar, StatusBadge, Topbar, Empty, labelTone } from '../ui'
 import type { SimAgent } from '../../hooks/useSimulation'
 import { useAgentStore, usePipelineConfig, useIssueAgentOverrides, useAgentLog, isElectron } from '../../hooks/useIpc'
-export const IssuesView = ({ project, issues, agents, selectedIssue, setSelectedIssue, onOpenReview, syncError, syncing, onSync, onIssueCreated, onIssueDeleted }: {
+export const IssuesView = ({ project, issues, agents, selectedIssue, setSelectedIssue, onOpenReview, syncError, syncing, onSync, onIssueCreated, onIssueDeleted, onGoToSkills }: {
   project: ProjectInfo
   issues: IssueUI[]
   agents: SimAgent[]
@@ -15,6 +15,7 @@ export const IssuesView = ({ project, issues, agents, selectedIssue, setSelected
   onSync?: () => void
   onIssueCreated?: (issue: IssueUI) => void
   onIssueDeleted?: (issueNumber: number) => void
+  onGoToSkills?: () => void
 }) => {
   const [filter, setFilter] = useState('all')
   const [query, setQuery] = useState('')
@@ -94,7 +95,7 @@ export const IssuesView = ({ project, issues, agents, selectedIssue, setSelected
         </div>
         <div className="issues-detail">
           {selected
-            ? <IssueDetail issue={selected} agents={agents} onOpenReview={onOpenReview} project={project} onDeleted={onIssueDeleted} />
+            ? <IssueDetail issue={selected} agents={agents} onOpenReview={onOpenReview} project={project} onDeleted={onIssueDeleted} onGoToSkills={onGoToSkills} />
             : <Empty title="No issue selected" body="Pick one from the list" />}
         </div>
       </div>
@@ -276,12 +277,13 @@ const AgentAssignSelect = ({ agent, candidates, onSelect }: {
   )
 }
 
-const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
+const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted, onGoToSkills }: {
   issue: IssueUI
   agents: SimAgent[]
   onOpenReview: (issue: IssueUI) => void
   project: ProjectInfo
   onDeleted?: (issueNumber: number) => void
+  onGoToSkills?: () => void
 }) => {
   const { agents: customAgents } = useAgentStore(project.id)
   const { config: pipelineConfig } = usePipelineConfig(project.id)
@@ -293,8 +295,6 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
   const [manualRunActive, setManualRunActive] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [triggerError, setTriggerError] = useState<string | null>(null)
-  const [devManualSkillPath, setDevManualSkillPath] = useState('')
-  const [reviewManualSkillPath, setReviewManualSkillPath] = useState('')
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
@@ -304,8 +304,6 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
     setManualRunActive(false)
     setStopping(false)
     setTriggerError(null)
-    setDevManualSkillPath('')
-    setReviewManualSkillPath('')
   }, [issue.number])
 
   useEffect(() => {
@@ -328,8 +326,25 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
   }, [customAgents, persistedOverrideMap, pipelineConfig, stageOverrides])
 
   const setStageAgent = useCallback(async (stage: string, agentId: number | null) => {
-    setStageOverrides(prev => ({ ...prev, [stage]: agentId }))
+    setStageOverrides(prev => {
+      if (stage === 'dev') {
+        return { ...prev, dev: agentId, fix: agentId }
+      }
+      return { ...prev, [stage]: agentId }
+    })
     if (!isElectron) return
+    if (stage === 'dev') {
+      if (agentId != null) {
+        await window.potts.setIssueAgent(project.id, issue.number, 'dev', agentId)
+        await window.potts.setIssueAgent(project.id, issue.number, 'fix', agentId)
+      } else {
+        await window.potts.deleteIssueAgent(project.id, issue.number, 'dev')
+        await window.potts.deleteIssueAgent(project.id, issue.number, 'fix')
+      }
+      await reloadOverrides()
+      return
+    }
+
     if (agentId != null) {
       await window.potts.setIssueAgent(project.id, issue.number, stage, agentId)
     } else {
@@ -340,6 +355,8 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
 
   const isDevStage = ['todo', 'dev', 'in_dev'].includes(issue.pipelineStage)
   const isReviewStage = issue.pipelineStage === 'review' || issue.pipelineStage?.startsWith('review')
+  const isFixStage = issue.pipelineStage === 'fix' || issue.pipelineStage === 'fixing' || issue.pipelineStage?.startsWith('fix_') || issue.pipelineStage?.startsWith('fixing_')
+  const isDevOrFixStage = isDevStage || isFixStage
 
   const handleTrigger = useCallback(async () => {
     if (triggerRunning || manualRunActive || stopping) return
@@ -347,12 +364,7 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
     setManualRunActive(true)
     setTriggerError(null)
     try {
-      const skillPath = isDevStage
-        ? (devManualSkillPath || undefined)
-        : isReviewStage
-          ? (reviewManualSkillPath || undefined)
-          : undefined
-      await window.potts.triggerManualStep(project.id, issue.number, skillPath ? { skillPath } : undefined)
+      await window.potts.triggerManualStep(project.id, issue.number)
     } catch (e) {
       const message = String(e)
       if (!message.toLowerCase().includes('aborted by user')) {
@@ -368,10 +380,6 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
     stopping,
     project.id,
     issue.number,
-    isDevStage,
-    isReviewStage,
-    devManualSkillPath,
-    reviewManualSkillPath,
   ])
 
   const handleStop = useCallback(async () => {
@@ -451,6 +459,24 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
           )}
         </div>
       </div>
+
+      {issue.status === 'blocked' && (
+        <div className="sync-error-banner" style={{ marginBottom: 12 }}>
+          <Icon name="warning" size={13} />
+          <span>Pipeline is blocked. Install required pipeline skills, then retry this stage.</span>
+          {isElectron && (
+            <button
+              className="btn btn-ghost btn-xs"
+              onClick={issueRunning ? handleStop : handleTrigger}
+              disabled={stopping}
+              title={triggerError ?? (issueRunning ? 'Stop' : 'Recover from blocked')}
+            >
+              {issueRunning ? 'Stop' : 'Recover'}
+            </button>
+          )}
+          {onGoToSkills && <button className="btn btn-ghost btn-xs" onClick={onGoToSkills}>Go to Skills</button>}
+        </div>
+      )}
       <div className="issue-detail-body">
         <div className="issue-section">
           <div className="section-label">Description</div>
@@ -467,33 +493,12 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
                   candidates={devCandidates}
                   onSelect={(id) => setStageAgent('dev', id)}
                 />
-                {isElectron && isDevStage && (
-                  <select
-                    value={devManualSkillPath}
-                    onChange={(e) => setDevManualSkillPath(e.target.value)}
-                    style={{
-                      fontSize: 11,
-                      background: 'var(--surface-2)',
-                      color: 'var(--text-1)',
-                      border: '1px solid var(--line-2)',
-                      borderRadius: 4,
-                      padding: '2px 4px',
-                      maxWidth: 190,
-                    }}
-                    title="Optional one-run skill override"
-                  >
-                    <option value="">auto-select skill</option>
-                    {(devAgent?.skills ?? []).map((skill) => (
-                      <option key={`dev-${skill}`} value={skill}>{skill}</option>
-                    ))}
-                  </select>
-                )}
-                {isElectron && isDevStage && (
+                {isElectron && isDevOrFixStage && (
                   <button
                     className="btn btn-ghost btn-icon"
                     onClick={issueRunning ? handleStop : handleTrigger}
                     disabled={stopping}
-                    title={triggerError ?? (issueRunning ? 'Stop' : 'Run Dev Agent')}
+                    title={triggerError ?? (issueRunning ? 'Stop' : (isFixStage ? 'Run Fix Agent' : 'Run Dev Agent'))}
                   >
                     <Icon name={issueRunning ? 'square' : 'play'} size={12} />
                   </button>
@@ -508,27 +513,6 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted }: {
                   candidates={reviewCandidates}
                   onSelect={(id) => setStageAgent('review', id)}
                 />
-                {isElectron && isReviewStage && (
-                  <select
-                    value={reviewManualSkillPath}
-                    onChange={(e) => setReviewManualSkillPath(e.target.value)}
-                    style={{
-                      fontSize: 11,
-                      background: 'var(--surface-2)',
-                      color: 'var(--text-1)',
-                      border: '1px solid var(--line-2)',
-                      borderRadius: 4,
-                      padding: '2px 4px',
-                      maxWidth: 190,
-                    }}
-                    title="Optional one-run skill override"
-                  >
-                    <option value="">auto-select skill</option>
-                    {(reviewAgent?.skills ?? []).map((skill) => (
-                      <option key={`review-${skill}`} value={skill}>{skill}</option>
-                    ))}
-                  </select>
-                )}
                 {isElectron && isReviewStage && (
                   <button
                     className="btn btn-ghost btn-icon"
@@ -713,7 +697,7 @@ function stageToTriggerLabel(pipelineStage: string): { stageLabel: string; butto
   if (pipelineStage.startsWith('review_') || pipelineStage === 'verify' || pipelineStage === 'verifying') {
     return { stageLabel: 'Review stage', buttonLabel: 'Run Review Agent' }
   }
-  if (pipelineStage.startsWith('fix_') || pipelineStage.startsWith('fixing_')) {
+  if (pipelineStage === 'fix' || pipelineStage === 'fixing' || pipelineStage.startsWith('fix_') || pipelineStage.startsWith('fixing_')) {
     return { stageLabel: 'Fix stage', buttonLabel: 'Run Fix Agent' }
   }
   if (pipelineStage.startsWith('self_fix_') || pipelineStage.startsWith('self_fixing_')) {

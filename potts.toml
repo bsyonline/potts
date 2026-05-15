@@ -1,40 +1,60 @@
-[github]
-owner = "bsyonline"
-repo  = "potts-spaces"
-# base_branch = "main"
-# remote      = "origin"
+# ── Global agent defaults (inherited by all projects unless overridden) ────────
 
-[coordinator]
-workspace             = "/Users/rolex/Dev/workspace/ai/potts-spaces"
-db_path               = "/Users/rolex/Dev/workspace/ai/potts/.potts/coordinator.sqlite"
-poll_interval_ms      = 5000
-# review_layers       = 1    # active review levels (1-3)
-# max_review_fix_loops = 3   # loops before reviewer self-fixes
-# agent_timeout_ms    = 0
-agent_idle_timeout_ms = 3600000
-# max_retries         = 3
+[skills]
+dir = "../potts-skills"
 
 [agent]
 backend = "opencode"
 model   = "bailian-coding-plan/glm-5"
 
+[agent.brainstormer]
+skills = ["brainstorming-pipeline"]
+
+[agent.designer]
+# no skill assigned — see Phase 4 task 2
+
+[agent.planner]
+skills = ["writing-plans-pipeline"]
+
 [agent.dev]
+skills = ["test-driven-development-pipeline", "finishing-a-development-branch-pipeline"]
 
-[agent.review_1]
-# First-pass reviewer. Inherits [agent] by default.
-# model = "bailian-coding-plan/glm-5"
+[agent.review]
+skills = ["requesting-code-review-pipeline"]
 
-[agent.review_2]
-# Second-pass reviewer — use a more capable model here.
-# model = "anthropic/claude-sonnet-4-6"
+[agent.fix]
+skills = ["receiving-code-review-pipeline", "systematic-debugging-pipeline"]
 
-[agent.review_3]
-# Final approver — use the most capable model.
-# model = "anthropic/claude-opus-4-7"
+# ── Projects ───────────────────────────────────────────────────────────────────
 
-[agent.fixing_1]
-[agent.fixing_2]
-[agent.fixing_3]
+[[projects]]
+id    = "bsyonline-potts-spaces"
+name  = "potts-spaces"
 
-[agent.verify]
-# command = "my-custom-verify-script \"$AGENT_PROMPT\""
+[projects.github]
+owner = "bsyonline"
+repo  = "potts-spaces"
+# base_branch = "main"
+# remote      = "origin"
+
+[projects.coordinator]
+workspace             = "/Users/rolex/Dev/workspace/ai/potts-spaces"
+db_path               = "/Users/rolex/Dev/workspace/ai/potts/.potts/coordinator.sqlite"
+poll_interval_ms      = 5000
+review_layers         = 3
+max_review_fix_loops  = 3
+# agent_timeout_ms    = 0
+agent_idle_timeout_ms = 300000
+# max_retries         = 3
+
+[[projects]]
+id    = "bsyonline-jenvis"
+name  = "jenvis"
+
+[projects.github]
+owner       = "bsyonline"
+repo        = "jenvis"
+base_branch = "main"
+
+[projects.coordinator]
+workspace = "/Users/rolex/Dev/workspace/claw/jenvis"

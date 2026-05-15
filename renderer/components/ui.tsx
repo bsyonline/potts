@@ -1,4 +1,5 @@
 import React from 'react'
+import { getAgentAvatarColor } from './agent-avatar-color'
 
 // ── Icons ─────────────────────────────────────────────────────────
 export const Icon = ({ name, size = 16, className = '', style }: { name: string; size?: number; className?: string; style?: React.CSSProperties }) => {
@@ -10,6 +11,7 @@ export const Icon = ({ name, size = 16, className = '', style }: { name: string;
     agents: <><circle cx="6" cy="6" r="2.5"/><path d="M1.5 13c0-2.2 2-4 4.5-4s4.5 1.8 4.5 4"/><circle cx="11.5" cy="5" r="1.8"/><path d="M14.5 11c0-1.8-1.3-3-3-3"/></>,
     settings: <><circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M14.5 8h-2M3.5 8h-2M12.6 3.4l-1.4 1.4M4.8 11.2 3.4 12.6M12.6 12.6l-1.4-1.4M4.8 4.8 3.4 3.4"/></>,
     play: <><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></>,
+    square: <><rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor"/></>,
     pause: <><rect x="3.5" y="3" width="3" height="10" fill="currentColor"/><rect x="9.5" y="3" width="3" height="10" fill="currentColor"/></>,
     plus: <><path d="M8 3v10M3 8h10"/></>,
     check: <><path d="m3 8 3.5 3.5L13 5"/></>,
@@ -29,6 +31,7 @@ export const Icon = ({ name, size = 16, className = '', style }: { name: string;
     arrow: <><path d="M3 8h10M9 4l4 4-4 4"/></>,
     star: <><path d="m8 2 1.8 3.8 4.2.5-3.1 2.9.8 4.2L8 11.5l-3.7 1.9.8-4.2L2 6.3l4.2-.5z"/></>,
     eye: <><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/></>,
+    trash: <><path d="M3 4.5h10M6 4.5V3h4v1.5M5.5 4.5v7.5h5V4.5"/><path d="M7 7v3M9 7v3"/></>,
   }
   return (
     <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className={className} style={style}>
@@ -44,14 +47,17 @@ export const Avatar = ({ agent, size = 22, ring = false }: { agent?: AgentLike |
   if (!agent) {
     return <div style={{ width: size, height: size, borderRadius: 999, background: 'var(--surface-2)', color: 'var(--text-3)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: size * 0.45, fontWeight: 600, border: '1px dashed var(--line-2)' }}>?</div>
   }
+
+  const avatarColor = agent.color || getAgentAvatarColor(agent.name || agent.avatar)
+
   return (
     <div title={agent.name} style={{
       width: size, height: size, borderRadius: 999,
-      background: agent.color || 'var(--accent)',
+      background: avatarColor,
       color: 'white',
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
       fontSize: size * 0.46, fontWeight: 600, letterSpacing: 0.2,
-      boxShadow: ring ? `0 0 0 2px var(--bg), 0 0 0 3px ${agent.color}` : 'none',
+      boxShadow: ring ? `0 0 0 2px var(--bg), 0 0 0 3px ${avatarColor}` : 'none',
       flexShrink: 0,
     }}>
       {agent.avatar}
@@ -130,23 +136,25 @@ export const WindowChrome = ({ title, children }: { title: React.ReactNode; chil
 // ── Sidebar ───────────────────────────────────────────────────────
 import type { ProjectInfo } from '../../electron/ipc/ipc-types'
 
-export const Sidebar = ({ view, setView, projects, activeProjectId, setActiveProjectId, runState, onToggleRun, sidebarLayout }: {
+export const Sidebar = ({ view, setView, projects, activeProjectId, setActiveProjectId, runState, onToggleRun, sidebarLayout, itemCounts }: {
   view: string
   setView: (v: string) => void
   projects: ProjectInfo[]
   activeProjectId: string
   setActiveProjectId: (id: string) => void
-  runState: { running: boolean; speed: number }
+  runState: { running: boolean; speed: number; toggling: boolean }
   onToggleRun: () => void
   sidebarLayout: string
+  itemCounts?: Partial<Record<'issues' | 'review' | 'agents', number>>
 }) => {
   const items = [
     { id: 'projects',  label: 'Projects',  icon: 'agents',    count: projects.length },
     { id: 'pipeline',  label: 'Pipeline',  icon: 'pipeline' },
-    { id: 'issues',    label: 'Issues',    icon: 'issue' },
-    { id: 'review',    label: 'PR Review', icon: 'pr' },
+    { id: 'issues',    label: 'Issues',    icon: 'issue',      count: itemCounts?.issues },
+    { id: 'review',    label: 'PR Review', icon: 'pr',         count: itemCounts?.review },
     { id: 'activity',  label: 'Activity',  icon: 'activity' },
-    { id: 'agents',    label: 'Agents',    icon: 'agents' },
+    { id: 'skills',    label: 'Skills',    icon: 'sparkle' },
+    { id: 'agents',    label: 'Agents',    icon: 'agents',     count: itemCounts?.agents },
     { id: 'settings',  label: 'Settings',  icon: 'settings' },
   ]
   const compact = sidebarLayout === 'compact'
@@ -164,14 +172,14 @@ export const Sidebar = ({ view, setView, projects, activeProjectId, setActivePro
         ))}
       </div>
       <div className="sidebar-bottom">
-        <button className={`run-btn ${runState.running ? 'running' : ''}`} onClick={onToggleRun}>
-          <Icon name={runState.running ? 'pause' : 'play'} />
-          {!compact && <span>{runState.running ? 'Pause workflow' : 'Run workflow'}</span>}
+        <button className={`run-btn ${runState.running ? 'running' : ''}`} onClick={onToggleRun} disabled={runState.toggling}>
+          <Icon name={runState.running ? 'square' : 'play'} />
+          {!compact && <span>{runState.toggling ? (runState.running ? 'Stopping…' : 'Starting…') : (runState.running ? 'Stop workflow' : 'Run workflow')}</span>}
         </button>
         {!compact && (
           <div className="run-status">
             <span className={`pulse ${runState.running ? 'on' : ''}`} />
-            <span>{runState.running ? 'Live' : 'Paused'}</span>
+            <span>{runState.toggling ? 'Switching…' : (runState.running ? `Live · ${runState.speed}× speed` : 'Idle')}</span>
           </div>
         )}
       </div>

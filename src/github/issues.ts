@@ -68,8 +68,9 @@ export async function setPipelineStage(
   config: AppConfig,
   issue: IssueRef,
   stage: PipelineStage
-): Promise<void> {
+): Promise<boolean> {
   const targetLabel = pipelineLabel(stage);
+  let cannotCreateLabels = false;
 
   try {
     await client.issues.createLabel({
@@ -81,7 +82,10 @@ export async function setPipelineStage(
     });
   } catch (error) {
     const status = (error as { status?: number }).status;
-    if (status !== 422) {
+    if (status === 403 || status === 404) {
+      // Fine-grained tokens may not be allowed to manage repository labels.
+      cannotCreateLabels = true;
+    } else if (status !== 422) {
       throw error;
     }
   }
@@ -89,10 +93,26 @@ export async function setPipelineStage(
   const labels = issue.labels.filter((label) => !label.startsWith("pipeline:"));
   labels.push(targetLabel);
 
-  await client.issues.setLabels({
-    owner: config.githubOwner,
-    repo: config.githubRepo,
-    issue_number: issue.number,
-    labels
-  });
+  try {
+    await client.issues.setLabels({
+      owner: config.githubOwner,
+      repo: config.githubRepo,
+      issue_number: issue.number,
+      labels
+    });
+    return true;
+  } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (status === 403) {
+      // Token cannot modify issue labels; continue in best-effort mode.
+      return false;
+    }
+    if (cannotCreateLabels && (status === 422 || status === 403 || status === 404)) {
+      throw new Error(
+        `Cannot set pipeline label ${targetLabel}: token cannot create labels and the label is missing. ` +
+          `Create pipeline labels in the repository first (pipeline:todo/dev/review/fix/blocked/done).`
+      );
+    }
+    throw error;
+  }
 }

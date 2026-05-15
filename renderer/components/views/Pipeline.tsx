@@ -89,6 +89,10 @@ export const PipelineView = ({ project, issues, agents, totalProgress, currentSt
     if (grouped[s]) grouped[s].push(i)
     else if (s === 'blocked') {} // blocked shows in pipeline view as a special column could be added
   })
+  // Sort issues within each stage by number (ascending)
+  Object.keys(grouped).forEach((stageId) => {
+    grouped[stageId].sort((a, b) => a.number - b.number)
+  })
 
   const stats = {
     inFlight:   issues.filter((i) => !['queued', 'merged', 'blocked'].includes(i.status === 'in-review' ? 'review' : i.status)).length,

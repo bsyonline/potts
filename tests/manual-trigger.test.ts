@@ -25,6 +25,7 @@ const testConfig = {
   coordinatorDbPath: ":memory:",
   workspacePath: "/tmp/test",
   maxReviewFixLoops: 3,
+  skillsDir: "/tmp/test-skills",
   devCommand: "echo dev",
   reviewCommand: "echo review",
   fixCommand: "echo fix",

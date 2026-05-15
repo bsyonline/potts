@@ -3,7 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { AgentRole, AgentSignal, PipelineStage } from "../types.js";
 
-type TaskStatus = "running" | "succeeded" | "failed" | "blocked";
+type TaskStatus = "running" | "succeeded" | "failed" | "blocked" | "aborted";
 
 interface TaskRow {
   id: number;
@@ -12,6 +12,7 @@ interface TaskRow {
   role: AgentRole;
   status: TaskStatus;
   attempt: number;
+  blocked_from_stage?: PipelineStage | null;
 }
 
 export interface TaskRecord {
@@ -170,6 +171,22 @@ export class TaskStore {
       .run(signal.type, JSON.stringify(signal), blockedFromStage, now, now, taskId);
   }
 
+  markAborted(taskId: number, errorSummary: string): void {
+    const now = nowIso();
+    this.db
+      .prepare(
+        `
+          UPDATE tasks
+          SET status = 'aborted',
+              error_summary = ?,
+              updated_at = ?,
+              finished_at = ?
+          WHERE id = ?
+        `
+      )
+      .run(errorSummary, now, now, taskId);
+  }
+
   markBlockedFromFailure(taskId: number, blockedFromStage: PipelineStage, errorSummary: string): void {
     const now = nowIso();
     this.db
@@ -186,6 +203,26 @@ export class TaskStore {
         `
       )
       .run(blockedFromStage, errorSummary, now, now, taskId);
+  }
+
+  getLatestBlockedRecoveryStage(issueNumber: number): PipelineStage | null {
+    const row = this.db
+      .prepare(
+        `
+          SELECT blocked_from_stage, stage
+          FROM tasks
+          WHERE issue_number = ? AND status = 'blocked'
+          ORDER BY id DESC
+          LIMIT 1
+        `
+      )
+      .get(issueNumber) as { blocked_from_stage: string | null; stage: string } | undefined;
+
+    const candidate = row?.blocked_from_stage ?? row?.stage ?? null;
+    if (!candidate) return null;
+
+    const runnableStages: PipelineStage[] = ["brainstorm", "design", "plan", "dev", "review", "fix"];
+    return runnableStages.includes(candidate as PipelineStage) ? (candidate as PipelineStage) : null;
   }
 
   getLatestTask(issueNumber: number, stage: PipelineStage, role: AgentRole): TaskRecord | null;

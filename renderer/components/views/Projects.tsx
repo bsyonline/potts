@@ -156,20 +156,21 @@ export const ProjectsView = ({ projects, activeProjectId, onSelectProject, issue
                   <div className="project-card-name">{p.name}</div>
                   <div className="project-card-org">{p.repo}</div>
                 </div>
-                <Pill tone={p.running ? 'success' : 'neutral'}>
-                  <Icon name={p.running ? 'play' : 'pause'} size={11} /> {p.running ? 'Running' : 'Paused'}
+                <Pill tone={p.ciStatus === 'failing' ? 'danger' : p.ciStatus === 'unknown' ? 'neutral' : 'success'}>
+                  <Icon name={p.ciStatus === 'failing' ? 'x' : p.ciStatus === 'unknown' ? 'clock' : 'check'} size={11} /> CI {p.ciStatus}
                 </Pill>
               </div>
               {p.description && <p className="project-card-desc">{p.description}</p>}
               <div className="project-card-tags">
                 <Pill tone="neutral">{p.language}</Pill>
                 <Pill tone="neutral"><Icon name="branch" size={11} /> {p.defaultBranch}</Pill>
+                <Pill tone={p.running ? 'accent' : 'neutral'}><Icon name={p.running ? 'play' : 'pause'} size={11} /> {p.running ? 'Running' : 'Paused'}</Pill>
               </div>
               <div className="project-card-stats">
                 <div><span className="stat-num">{inFlight}</span><span className="stat-key">In flight</span></div>
                 <div><span className="stat-num">{queued}</span><span className="stat-key">Queued</span></div>
                 <div><span className="stat-num">{merged}</span><span className="stat-key">Merged</span></div>
-                <div><span className="stat-num">{issues.length}</span><span className="stat-key">Total</span></div>
+                <div><span className="stat-num">{p.metrics.avgCycleHours}h</span><span className="stat-key">Avg cycle</span></div>
               </div>
               <div className="project-card-foot">
                 {isConfirming ? (
