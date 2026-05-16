@@ -3,7 +3,8 @@ import type { AppConfig } from './config.js'
 import { loadAllProjects } from './config.js'
 import { TaskStore } from './storage/task-store.js'
 import { AgentStore } from './storage/agent-store.js'
-import { join, dirname } from 'node:path'
+import type { ProjectSettingsOverride } from './storage/agent-store.js'
+import { join } from 'node:path'
 import { existsSync, readFileSync } from 'node:fs'
 import { parse as parseToml } from 'smol-toml'
 import type { AgentRole } from './types.js'
@@ -142,6 +143,16 @@ interface ProjectEntry {
   manualBusy: boolean
 }
 
+function applyProjectSettingsOverride(config: ProjectConfig, override: ProjectSettingsOverride): void {
+  if (override.maxReviewFixLoops != null) config.maxReviewFixLoops = override.maxReviewFixLoops
+  if (override.pollIntervalMs != null) config.pollIntervalMs = override.pollIntervalMs
+  if (override.agentIdleTimeoutMs != null) config.agentIdleTimeoutMs = override.agentIdleTimeoutMs
+  if (override.agentMaxRetries != null) config.agentMaxRetries = override.agentMaxRetries
+  if (override.baseBranch) config.baseBranch = override.baseBranch
+  if (override.agentBackend) config.agentBackend = override.agentBackend as ProjectConfig['agentBackend']
+  if (override.agentModel != null) config.agentModel = override.agentModel
+}
+
 export class CoordinatorManager {
   private readonly entries = new Map<string, ProjectEntry>()
   private readonly callbacks: EventCallback[] = []
@@ -149,13 +160,14 @@ export class CoordinatorManager {
   constructor(private readonly projects: ProjectConfig[]) {
     const tomlPath = join(process.cwd(), 'potts.toml')
     for (const p of projects) {
-      const taskStore = new TaskStore(p.coordinatorDbPath)
-      const agentStore = new AgentStore(join(dirname(p.coordinatorDbPath), 'agents.sqlite'))
+      const taskStore = new TaskStore(p.coordinatorDbPath, p.id)
+      const agentStore = new AgentStore(p.coordinatorDbPath, p.id)
+      applyProjectSettingsOverride(p, agentStore.getProjectSettings())
       migrateTomlAgents(agentStore, tomlPath)
       ensurePipelineStageSkills(agentStore, p.skillsDir)
       const coordinator = new Coordinator(p, agentStore, (event) => {
         this.emit(p.id, event)
-      })
+      }, p.id)
       this.entries.set(p.id, { config: p, coordinator, taskStore, agentStore, running: false, ticking: false, manualBusy: false })
     }
   }
@@ -179,7 +191,12 @@ export class CoordinatorManager {
         await entry.coordinator.tick()
         this.emit(projectId, { type: 'tick-ok' })
       } catch (err) {
-        this.emit(projectId, { type: 'error', error: String(err) })
+        const errorText = String(err)
+        console.error(`[coordinator-manager] tick failed for ${projectId}:`, err)
+        this.emit(projectId, { type: 'error', error: errorText })
+        if (errorText.includes('lacks Issues write permission for labels')) {
+          this.stopProject(projectId)
+        }
       } finally {
         entry.ticking = false
       }
@@ -224,12 +241,13 @@ export class CoordinatorManager {
 
   addProject(config: ProjectConfig): void {
     if (this.entries.has(config.id)) return  // already registered
-    const taskStore = new TaskStore(config.coordinatorDbPath)
-    const agentStore = new AgentStore(join(dirname(config.coordinatorDbPath), 'agents.sqlite'))
+    const taskStore = new TaskStore(config.coordinatorDbPath, config.id)
+    const agentStore = new AgentStore(config.coordinatorDbPath, config.id)
+    applyProjectSettingsOverride(config, agentStore.getProjectSettings())
     ensurePipelineStageSkills(agentStore, config.skillsDir)
     const coordinator = new Coordinator(config, agentStore, (event) => {
       this.emit(config.id, event)
-    })
+    }, config.id)
     this.entries.set(config.id, { config, coordinator, taskStore, agentStore, running: false, ticking: false, manualBusy: false })
   }
 
@@ -278,10 +296,45 @@ export class CoordinatorManager {
       Object.assign(entry.config, updated)
       entry.coordinator = new Coordinator(updated, entry.agentStore, (event) => {
         this.emit(projectId, event)
-      })
+      }, projectId)
       if (wasRunning) this.startProject(projectId)
     } catch {
       // Ignore reload errors — user will see stale settings
+    }
+  }
+
+  updateProjectRuntimeSettings(projectId: string, patch: ProjectSettingsOverride): void {
+    const entry = this.entries.get(projectId)
+    if (!entry) return
+
+    applyProjectSettingsOverride(entry.config, patch)
+
+    if ('pollIntervalMs' in patch && entry.running) {
+      if (entry.timer) clearInterval(entry.timer)
+      const tick = async () => {
+        if (entry.ticking) return
+        entry.ticking = true
+        try {
+          await entry.coordinator.tick()
+          this.emit(projectId, { type: 'tick-ok' })
+        } catch (err) {
+          const errorText = String(err)
+          console.error(`[coordinator-manager] tick failed for ${projectId}:`, err)
+          this.emit(projectId, { type: 'error', error: errorText })
+          if (errorText.includes('lacks Issues write permission for labels')) {
+            this.stopProject(projectId)
+          }
+        } finally {
+          entry.ticking = false
+        }
+      }
+      entry.timer = setInterval(tick, entry.config.pollIntervalMs)
+    }
+  }
+
+  setGlobalGithubToken(token: string): void {
+    for (const entry of this.entries.values()) {
+      entry.config.githubToken = token
     }
   }
 

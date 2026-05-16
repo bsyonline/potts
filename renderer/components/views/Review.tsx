@@ -4,6 +4,10 @@ import { Icon, Pill, Avatar, Topbar, Empty } from '../ui'
 import type { SimAgent } from '../../hooks/useSimulation'
 import { isElectron } from '../../hooks/useIpc'
 
+function displayIssueTitle(title: string): string {
+  return title.replace(/^\[(SMOKE|STRESS)\]\s*/i, '').trim()
+}
+
 const formatOpenedAgo = (iso: string): string => {
   const ts = Date.parse(iso)
   if (!Number.isFinite(ts)) return 'just now'
@@ -77,7 +81,7 @@ export const ReviewView = ({ project, issue, issues, agents }: {
   return (
     <div className="view view-review">
       <Topbar
-        title={<>PR #{targetIssue.pr ?? targetIssue.number} <span className="title-muted">· {targetIssue.title}</span></>}
+        title={<>PR #{targetIssue.pr ?? targetIssue.number} <span className="title-muted">· {displayIssueTitle(targetIssue.title)}</span></>}
         subtitle={
           <>
             <span className="muted-text">{project.repo}</span>
@@ -107,7 +111,7 @@ export const ReviewView = ({ project, issue, issues, agents }: {
             >
               <Icon name="pr" size={13} />
               <span className="review-pr-item-text">
-                <span className="review-pr-item-title">{i.title}</span>
+                <span className="review-pr-item-title">{displayIssueTitle(i.title)}</span>
                 <span className="review-pr-item-meta">
                   #{i.pr ?? i.number} opened {formatOpenedAgo(i.createdAt)} by {i.author}
                   {i.author.toLowerCase() === project.org.toLowerCase() ? ' Owner' : ''}

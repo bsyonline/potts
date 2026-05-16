@@ -38,13 +38,29 @@ export function isPipelineLabel(label: string): boolean {
 }
 
 export function readPipelineStage(labels: string[]): PipelineStage | null {
-  const stageLabel = labels.find(isPipelineLabel);
-  if (!stageLabel) {
-    return null;
-  }
+  const stages = labels
+    .filter(isPipelineLabel)
+    .map((label) => label.slice(PIPELINE_PREFIX.length))
+    .map((raw) => STAGE_ALIASES[raw] ?? (raw as PipelineStage));
 
-  const raw = stageLabel.slice(PIPELINE_PREFIX.length);
-  return (STAGE_ALIASES[raw] ?? raw) as PipelineStage;
+  if (stages.length === 0) return null;
+
+  // If multiple pipeline labels coexist, pick the most "active" one first.
+  const precedence: PipelineStage[] = [
+    "brainstorm",
+    "design",
+    "plan",
+    "dev",
+    "review",
+    "fix",
+    "blocked",
+    "done",
+    "todo",
+  ];
+  for (const stage of precedence) {
+    if (stages.includes(stage)) return stage;
+  }
+  return stages[0] ?? null;
 }
 
 export function readPriorityRank(labels: string[]): number {

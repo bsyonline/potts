@@ -1,9 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from './ipc/ipc-types.js'
 import type {
-  ProjectInfo, IssueUI, TaskRecord, DiffData, ProjectSettings,
+  ProjectInfo, IssueUI, TaskRecord, DiffData, ProjectSettings, GlobalSettings,
   AgentsConfig, AgentRoleConfig, AgentRole, TickEvent, AddProjectInput,
   AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, IssueAgentOverrideUI, PipelineSkillStatus, InstallPipelineSkillInput, InstallPipelineSkillResult,
+  SkillStatus, InstallSkillInput,
   CreateIssueInput, CreateIssueResult, AgentOutputEvent
 } from './ipc/ipc-types.js'
 
@@ -27,6 +28,12 @@ contextBridge.exposeInMainWorld('potts', {
 
   updateSettings: (projectId: string, patch: Partial<ProjectSettings>): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.UPDATE_SETTINGS, { projectId, patch }),
+
+  getGlobalSettings: (): Promise<GlobalSettings> =>
+    ipcRenderer.invoke(IPC.GET_GLOBAL_SETTINGS),
+
+  updateGlobalSettings: (patch: Partial<GlobalSettings>): Promise<{ ok: boolean; error?: string }> =>
+    ipcRenderer.invoke(IPC.UPDATE_GLOBAL_SETTINGS, patch),
 
   /** @deprecated use listAgents / createAgent / updateAgent / deleteAgent */
   getAgents: (): Promise<AgentsConfig | null> =>
@@ -82,9 +89,15 @@ contextBridge.exposeInMainWorld('potts', {
 
   getPipelineSkillsStatus: (): Promise<PipelineSkillStatus[]> =>
     ipcRenderer.invoke(IPC.GET_PIPELINE_SKILLS_STATUS),
+  getAllSkillsStatus: (): Promise<SkillStatus[]> =>
+    ipcRenderer.invoke(IPC.GET_ALL_SKILLS_STATUS),
 
   installPipelineSkill: (input: InstallPipelineSkillInput): Promise<InstallPipelineSkillResult> =>
     ipcRenderer.invoke(IPC.INSTALL_PIPELINE_SKILL, input),
+  installSkill: (input: InstallSkillInput): Promise<InstallPipelineSkillResult> =>
+    ipcRenderer.invoke(IPC.INSTALL_SKILL, input),
+  getSkillBody: (skillName: string): Promise<string> =>
+    ipcRenderer.invoke(IPC.GET_SKILL_BODY, skillName),
 
   startProject: (projectId: string): Promise<{ running: boolean }> =>
     ipcRenderer.invoke(IPC.START_PROJECT, projectId),
@@ -143,6 +156,8 @@ declare global {
       getDiff(projectId: string, prNumber: number): Promise<DiffData | null>;
       getSettings(projectId: string): Promise<ProjectSettings | null>;
       updateSettings(projectId: string, patch: Partial<ProjectSettings>): Promise<{ ok: boolean; error?: string }>;
+      getGlobalSettings(): Promise<GlobalSettings>;
+      updateGlobalSettings(patch: Partial<GlobalSettings>): Promise<{ ok: boolean; error?: string }>;
       getAgents(): Promise<AgentsConfig | null>;
       updateAgents(role: 'default' | AgentRole, key: keyof AgentRoleConfig, value: string | undefined): Promise<{ ok: boolean; error?: string }>;
       listAgents(projectId: string): Promise<AgentDefinitionUI[]>;
@@ -158,7 +173,10 @@ declare global {
       setAgentStageDefaultSkill(projectId: string, agentId: number, stage: string, skillPath: string): Promise<{ ok: boolean }>;
       deleteAgentStageDefaultSkill(projectId: string, agentId: number, stage: string): Promise<boolean>;
       getPipelineSkillsStatus(): Promise<PipelineSkillStatus[]>;
+      getAllSkillsStatus(): Promise<SkillStatus[]>;
       installPipelineSkill(input: InstallPipelineSkillInput): Promise<InstallPipelineSkillResult>;
+      installSkill(input: InstallSkillInput): Promise<InstallPipelineSkillResult>;
+      getSkillBody(skillName: string): Promise<string>;
       startProject(projectId: string): Promise<{ running: boolean }>;
       stopProject(projectId: string): Promise<{ running: boolean }>;
       abortAgent(projectId: string, issueNumber: number): Promise<{ ok: boolean }>;

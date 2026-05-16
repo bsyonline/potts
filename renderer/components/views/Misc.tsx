@@ -1,8 +1,8 @@
-import React, { useState, useCallback } from 'react'
+import React, { useState, useMemo, useCallback } from 'react'
 import type { IssueUI, ProjectInfo, AgentRole, AgentRoleConfig, AgentDefinitionUI, AgentDefinitionInput } from '../../../electron/ipc/ipc-types'
 import { Icon, Pill, Avatar, Topbar } from '../ui'
 import type { SimAgent, ActivityEvent } from '../../hooks/useSimulation'
-import { useSettings, useAgents, usePipelineConfig, useAgentStore, usePipelineSkillsStatus } from '../../hooks/useIpc'
+import { useSettings, useGlobalSettings, useAgents, usePipelineConfig, useAgentStore, useAllSkillsStatus, useSkillBody } from '../../hooks/useIpc'
 import { formatAgentModelDisplay } from './agent-model-display'
 import { CUSTOM_MODEL_VALUE, getCustomModelInputValue, getModelSelectValue } from './agent-model-selection'
 
@@ -561,15 +561,54 @@ const AgentInlineField = (p: FieldEditProps) => (
   </div>
 )
 
-// ── Settings ──────────────────────────────────────────────────────
+// ── Global Settings (no project required) ─────────────────────────
+export const GlobalSettingsView = () => {
+  const { settings, update } = useGlobalSettings()
+  const [saved, setSaved] = useState(false)
+
+  const handleUpdate = async (patch: Parameters<typeof update>[0]) => {
+    const res = await update(patch)
+    if (res.ok) { setSaved(true); setTimeout(() => setSaved(false), 2000) }
+  }
+
+  return (
+    <div className="view view-settings">
+      <Topbar
+        title="Settings"
+        subtitle="Global configuration"
+        actions={saved && <Pill tone="success"><Icon name="check" size={11} /> Saved</Pill>}
+      />
+      <div className="settings-stack">
+        <SettingsBlock title="Global" hint="Shared across all projects">
+          <FieldEditable
+            label="GitHub Token"
+            value={settings?.githubToken ?? ''}
+            mono
+            placeholder="ghp_... (not set)"
+            sensitive
+            onSave={(v) => handleUpdate({ githubToken: v })}
+          />
+        </SettingsBlock>
+      </div>
+    </div>
+  )
+}
+
+// ── Project Settings ───────────────────────────────────────────────
 export const SettingsView = ({ project }: { project: ProjectInfo }) => {
   const { settings, update } = useSettings(project.id)
+  const { settings: globalSettings, update: updateGlobal } = useGlobalSettings()
   const { config: pipelineConfig, set: setPipeline } = usePipelineConfig(project.id)
   const { agents } = useAgentStore(project.id)
   const [saved, setSaved] = useState(false)
 
   const handleUpdate = async (patch: Parameters<typeof update>[0]) => {
     const res = await update(patch)
+    if (res.ok) { setSaved(true); setTimeout(() => setSaved(false), 2000) }
+  }
+
+  const handleGlobalUpdate = async (patch: Parameters<typeof updateGlobal>[0]) => {
+    const res = await updateGlobal(patch)
     if (res.ok) { setSaved(true); setTimeout(() => setSaved(false), 2000) }
   }
 
@@ -583,6 +622,17 @@ export const SettingsView = ({ project }: { project: ProjectInfo }) => {
         actions={saved && <Pill tone="success"><Icon name="check" size={11} /> Saved</Pill>}
       />
       <div className="settings-stack">
+        <SettingsBlock title="Global" hint="Shared across all projects">
+          <FieldEditable
+            label="GitHub Token"
+            value={globalSettings?.githubToken ?? ''}
+            mono
+            placeholder="ghp_... (not set)"
+            sensitive
+            onSave={(v) => handleGlobalUpdate({ githubToken: v })}
+          />
+        </SettingsBlock>
+
         <SettingsBlock title="GitHub connection" hint={`Repository: ${project.repo}`}>
           <Field label="Owner" value={project.org} mono />
           <Field label="Repository" value={project.repo} mono />
@@ -591,14 +641,6 @@ export const SettingsView = ({ project }: { project: ProjectInfo }) => {
             value={settings?.baseBranch ?? project.defaultBranch}
             mono
             onSave={(v) => handleUpdate({ baseBranch: v })}
-          />
-          <FieldEditable
-            label="GitHub Token"
-            value={settings?.githubToken ?? ''}
-            mono
-            placeholder="not set"
-            sensitive
-            onSave={(v) => handleUpdate({ githubToken: v })}
           />
         </SettingsBlock>
 
@@ -659,47 +701,92 @@ export const SettingsView = ({ project }: { project: ProjectInfo }) => {
 }
 
 export const SkillsView = () => {
-  const { rows, loading, reload, install } = usePipelineSkillsStatus()
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const { rows, loading, reload, install } = useAllSkillsStatus()
+  const [selectedKey, setSelectedKey] = useState<string>('')
+  const [filter, setFilter] = useState<'all' | 'missing' | 'installed'>('all')
+  const [query, setQuery] = useState('')
   const [installingKey, setInstallingKey] = useState<string | null>(null)
   const [installError, setInstallError] = useState<string | null>(null)
 
-  const copyText = useCallback(async (key: string, text: string) => {
-    if (!text) return
-    try {
-      await navigator.clipboard.writeText(text)
-      setCopiedKey(key)
-      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 1200)
-    } catch {
-      // Ignore clipboard errors silently.
-    }
-  }, [])
-
-  const handleInstall = useCallback(async (backend: 'claude' | 'codex' | 'opencode', stage: 'dev' | 'review' | 'fix') => {
-    const key = `${backend}:${stage}`
+  const handleInstall = useCallback(async (backend: 'claude' | 'codex' | 'opencode', skillId: string) => {
+    const key = `${backend}:${skillId}`
     setInstallError(null)
     setInstallingKey(key)
     try {
-      const result = await install({ backend, stage })
+      const result = await install({ backend, skillId })
       if (!result.ok) {
-        setInstallError(result.error ?? `Failed to install ${stage} skill for ${backend}`)
+        setInstallError(result.error ?? `Failed to install ${skillId} for ${backend}`)
       }
     } finally {
       setInstallingKey(null)
     }
   }, [install])
 
-  const grouped = rows.reduce<Record<string, typeof rows>>((acc, row) => {
-    ;(acc[row.backend] ??= []).push(row)
-    return acc
-  }, {})
+  const groupedSkills = useMemo(() => {
+    const map = new Map<string, { skillId: string; skillName: string; rows: typeof rows; missing: number; installed: number }>()
+    for (const row of rows) {
+      const key = row.skillId
+      const current = map.get(key)
+      if (!current) {
+        map.set(key, { skillId: row.skillId, skillName: row.skillName, rows: [row], missing: row.installed ? 0 : 1, installed: row.installed ? 1 : 0 })
+      } else {
+        current.rows.push(row)
+        if (row.installed) current.installed += 1
+        else current.missing += 1
+      }
+    }
+    return [...map.values()]
+      .map((g) => ({ ...g, rows: [...g.rows].sort((a, b) => `${a.backend}:${a.stage}`.localeCompare(`${b.backend}:${b.stage}`)) }))
+      .sort((a, b) => a.skillName.localeCompare(b.skillName))
+  }, [rows])
+
+  const filteredSkills = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return groupedSkills.filter((group) => {
+      if (filter === 'missing' && group.missing === 0) return false
+      if (filter === 'installed' && group.missing > 0) return false
+      if (!q) return true
+      return `${group.skillName} ${group.rows.map((r) => `${r.backend} ${r.stage}`).join(' ')}`.toLowerCase().includes(q)
+    })
+  }, [groupedSkills, filter, query])
+
+  const counts = useMemo(() => ({
+    all: groupedSkills.length,
+    missing: groupedSkills.filter((g) => g.missing > 0).length,
+    installed: groupedSkills.filter((g) => g.missing === 0).length,
+  }), [groupedSkills])
+
+  const selected = useMemo(() => {
+    if (filteredSkills.length === 0) return null
+    return filteredSkills.find((group) => group.skillId === selectedKey) ?? filteredSkills[0]
+  }, [filteredSkills, selectedKey])
+  const { body: skillBody, loading: bodyLoading } = useSkillBody(selected?.skillId ?? null)
 
   return (
-    <div className="view view-settings">
+    <div className="view view-skills">
       <Topbar
         title="Skills"
         subtitle="Required pipeline skills only"
-        actions={<button className="btn btn-sm" onClick={reload}><Icon name="refresh" size={12} /> Refresh</button>}
+        actions={
+          <>
+            <div className="seg-control">
+              <button className={`seg-btn ${filter === 'all' ? 'active' : ''}`} onClick={() => setFilter('all')}>
+                All <span className="seg-count">{counts.all}</span>
+              </button>
+              <button className={`seg-btn ${filter === 'missing' ? 'active' : ''}`} onClick={() => setFilter('missing')}>
+                Missing <span className="seg-count">{counts.missing}</span>
+              </button>
+              <button className={`seg-btn ${filter === 'installed' ? 'active' : ''}`} onClick={() => setFilter('installed')}>
+                Installed <span className="seg-count">{counts.installed}</span>
+              </button>
+            </div>
+            <div className="search-input" style={{ width: 220 }}>
+              <Icon name="search" size={13} />
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search skills" />
+            </div>
+            <button className="btn btn-sm" onClick={reload}><Icon name="refresh" size={12} /> Refresh</button>
+          </>
+        }
       />
 
       {installError && (
@@ -712,75 +799,95 @@ export const SkillsView = () => {
       {loading && <div className="muted-text" style={{ padding: 24 }}>Loading…</div>}
 
       {!loading && (
-        <div className="settings-stack">
-          {(['claude', 'codex', 'opencode'] as const).map((backend) => {
-            const items = grouped[backend] ?? []
-            return (
-              <section className="settings-block" key={backend}>
-                <div className="settings-head">
-                  <h3>{backend}</h3>
-                  <p>Install missing skills manually, then click Refresh.</p>
+        <div className="skills-layout">
+          <div className="skills-list">
+            {filteredSkills.map((group) => {
+              const key = group.skillId
+              const active = selected ? key === selected.skillId : false
+              return (
+                <div key={key} className={`skill-row ${active ? 'active' : ''}`} onClick={() => setSelectedKey(group.skillId)}>
+                  <span className="skill-source-chip builtin">S</span>
+                  <div className="skill-row-main">
+                    <div className="skill-row-title">{group.skillName}</div>
+                    <div className="skill-row-meta">
+                      <Pill tone="neutral">{group.rows.length} variants</Pill>
+                      <Pill tone={group.missing > 0 ? 'danger' : 'success'}>{group.missing > 0 ? `${group.missing} missing` : 'all installed'}</Pill>
+                    </div>
+                  </div>
                 </div>
-                <div className="settings-body">
-                  {items.map((row) => (
-                    <div key={`${row.backend}:${row.stage}`} style={{ border: '1px solid var(--line-1)', borderRadius: 8, padding: 10, marginBottom: 10 }}>
-                      <div className="field-row" style={{ marginBottom: 6 }}>
-                        <div className="field-label" style={{ textTransform: 'uppercase' }}>{row.stage}</div>
-                        <div className="field-value mono" style={{ flex: 1 }}>{row.skillName}</div>
-                        <Pill tone={row.installed ? 'success' : 'danger'}>{row.installed ? 'Installed' : 'Missing'}</Pill>
-                      </div>
+              )
+            })}
+            {filteredSkills.length === 0 && <div className="muted-text" style={{ padding: 24, textAlign: 'center' }}>No skills match.</div>}
+          </div>
 
-                      <div className="field-row" style={{ marginBottom: 6 }}>
-                        <div className="field-label">Built-in</div>
-                        <div className="field-value mono" style={{ flex: 1, fontSize: 11 }}>{row.builtInPath}</div>
-                        <Pill tone={row.builtInAvailable ? 'success' : 'danger'}>{row.builtInAvailable ? 'Available' : 'Missing'}</Pill>
-                      </div>
+          <div className="skills-detail">
+            {!selected && <div className="muted-text">No skill selected.</div>}
+            {selected && (
+              <>
+                <div className="skill-detail-inner">
+                <div className="skill-detail-head">
+                  <span className="skill-source-chip skill-source-chip-lg builtin">S</span>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div className="muted-text">Built-in · Potts</div>
+                    <h2 style={{ margin: '4px 0 0' }}>{selected.skillName}</h2>
+                    <div className="skill-meta-row">
+                      <span className="muted-text">variants: {selected.rows.length}</span>
+                    </div>
+                  </div>
+                  <Pill tone={selected.missing > 0 ? 'danger' : 'success'}>{selected.missing > 0 ? 'Partially Missing' : 'Installed'}</Pill>
+                </div>
+                {selected.missing > 0 ? (
+                  <div className="skill-banner skill-banner-warn">
+                    <Icon name="dot" size={11} /> Missing in some tools. Install from the cards below.
+                  </div>
+                ) : (
+                  <div className="skill-banner skill-banner-info">
+                    <Icon name="dot" size={11} /> Installed across all detected tools.
+                  </div>
+                )}
 
-                      {row.resolvedPath && (
-                        <div className="field-row" style={{ marginBottom: 6 }}>
-                          <div className="field-label">Path</div>
-                          <div className="field-value mono" style={{ flex: 1, fontSize: 11 }}>{row.resolvedPath}</div>
-                          <button className="btn btn-sm" onClick={() => copyText(`${row.backend}:${row.stage}:path`, row.resolvedPath)}>
-                            {copiedKey === `${row.backend}:${row.stage}:path` ? 'Copied' : 'Copy path'}
+                <div className="skill-body-wrap">
+                  <div className="skill-body-toolbar">
+                    <span className="skill-body-filename mono">SKILL.md</span>
+                    <span className="muted-text">{bodyLoading ? 'Loading…' : 'Read-only preview'}</span>
+                  </div>
+                  {skillBody.trim().length === 0 && !bodyLoading ? (
+                    <div className="muted-text" style={{ padding: 14 }}>SKILL.md not found or failed to load.</div>
+                  ) : (
+                    <textarea className="skill-body-editor mono" value={skillBody} readOnly />
+                  )}
+                </div>
+
+                <div className="skill-side-grid">
+                  <div>
+                    <div className="section-label">Install in tools</div>
+                    <div className="skill-install-grid">
+                    {selected.rows.map((row) => {
+                      const rowKey = `${row.backend}:${row.stage}`
+                      return (
+                        <div key={rowKey} className={`skill-install-card ${row.installed ? 'on' : ''}`}>
+                          <span className={`skill-source-chip ${row.backend === 'codex' ? 'custom' : 'builtin'}`}>{row.backend[0].toUpperCase()}</span>
+                          <div className="skill-install-titles">
+                            <div>{row.backend} · {row.stage}</div>
+                            <div className="muted-text">{row.installed ? 'Installed' : 'Not installed'}</div>
+                          </div>
+                          <button
+                            className={`btn ${row.installed ? 'btn-primary' : ''}`}
+                            disabled={row.installed || !row.builtInAvailable || installingKey === rowKey}
+                            onClick={() => handleInstall(row.backend, row.skillId)}
+                          >
+                            {installingKey === rowKey ? 'Installing…' : row.installed ? 'Installed' : 'Install'}
                           </button>
                         </div>
-                      )}
-
-                      {!row.installed && row.recommendedInstallPath && row.recommendedInstallCommand && (
-                        <>
-                          <div className="field-row" style={{ marginBottom: 6 }}>
-                            <div className="field-label">Target</div>
-                            <div className="field-value mono" style={{ flex: 1, fontSize: 11 }}>{row.recommendedInstallPath}</div>
-                            <button className="btn btn-sm" onClick={() => copyText(`${row.backend}:${row.stage}:target`, row.recommendedInstallPath!)}>
-                              {copiedKey === `${row.backend}:${row.stage}:target` ? 'Copied' : 'Copy target'}
-                            </button>
-                          </div>
-                          <div className="field-row">
-                            <div className="field-label">Command</div>
-                            <div className="field-value mono" style={{ flex: 1, fontSize: 11 }}>{row.recommendedInstallCommand}</div>
-                            <button className="btn btn-sm" onClick={() => copyText(`${row.backend}:${row.stage}:command`, row.recommendedInstallCommand!)}>
-                              {copiedKey === `${row.backend}:${row.stage}:command` ? 'Copied' : 'Copy command'}
-                            </button>
-                          </div>
-                          <div className="field-row" style={{ marginTop: 6 }}>
-                            <div className="field-label">Install</div>
-                            <div className="field-value" style={{ flex: 1, opacity: 0.7 }}>Install built-in skill to this tool directory.</div>
-                            <button
-                              className="btn btn-primary btn-sm"
-                              disabled={!row.builtInAvailable || installingKey === `${row.backend}:${row.stage}`}
-                              onClick={() => handleInstall(row.backend, row.stage)}
-                            >
-                              {installingKey === `${row.backend}:${row.stage}` ? 'Installing…' : 'Install now'}
-                            </button>
-                          </div>
-                        </>
-                      )}
+                      )
+                    })}
                     </div>
-                  ))}
+                  </div>
                 </div>
-              </section>
-            )
-          })}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       )}
     </div>

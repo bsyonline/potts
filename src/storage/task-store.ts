@@ -41,14 +41,17 @@ function mapTask(row: TaskRow): TaskRecord {
 
 export class TaskStore {
   private readonly db: DatabaseSync;
+  private readonly projectId: string;
 
-  constructor(dbPath: string) {
+  constructor(dbPath: string, projectId: string) {
     mkdirSync(dirname(dbPath), { recursive: true });
     this.db = new DatabaseSync(dbPath);
+    this.projectId = projectId;
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS tasks (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id TEXT NOT NULL DEFAULT '',
         issue_number INTEGER NOT NULL,
         stage TEXT NOT NULL,
         role TEXT NOT NULL,
@@ -63,8 +66,12 @@ export class TaskStore {
         started_at TEXT,
         finished_at TEXT
       );
-      CREATE INDEX IF NOT EXISTS idx_tasks_issue_stage_role ON tasks(issue_number, stage, role, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_tasks_project_issue_stage_role ON tasks(project_id, issue_number, stage, role, id DESC);
     `);
+    const cols = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === "project_id")) {
+      this.db.exec(`ALTER TABLE tasks ADD COLUMN project_id TEXT NOT NULL DEFAULT '';`);
+    }
   }
 
   nextAttempt(issueNumber: number, stage: PipelineStage, role: AgentRole): number {
@@ -73,12 +80,12 @@ export class TaskStore {
         `
           SELECT attempt, status
           FROM tasks
-          WHERE issue_number = ? AND stage = ? AND role = ?
+          WHERE project_id = ? AND issue_number = ? AND stage = ? AND role = ?
           ORDER BY id DESC
           LIMIT 1
         `
       )
-      .get(issueNumber, stage, role) as { attempt: number; status: TaskStatus } | undefined;
+      .get(this.projectId, issueNumber, stage, role) as { attempt: number; status: TaskStatus } | undefined;
 
     if (!row) {
       return 1;
@@ -97,6 +104,7 @@ export class TaskStore {
       `
         INSERT INTO tasks (
           issue_number,
+          project_id,
           stage,
           role,
           status,
@@ -105,10 +113,10 @@ export class TaskStore {
           updated_at,
           started_at
         )
-        VALUES (?, ?, ?, 'running', ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, 'running', ?, ?, ?, ?)
       `
     );
-    const result = insert.run(issueNumber, stage, role, attempt, now, now, now);
+    const result = insert.run(issueNumber, this.projectId, stage, role, attempt, now, now, now);
 
     return {
       id: Number(result.lastInsertRowid),
@@ -211,12 +219,12 @@ export class TaskStore {
         `
           SELECT blocked_from_stage, stage
           FROM tasks
-          WHERE issue_number = ? AND status = 'blocked'
+          WHERE project_id = ? AND issue_number = ? AND status = 'blocked'
           ORDER BY id DESC
           LIMIT 1
         `
       )
-      .get(issueNumber) as { blocked_from_stage: string | null; stage: string } | undefined;
+      .get(this.projectId, issueNumber) as { blocked_from_stage: string | null; stage: string } | undefined;
 
     const candidate = row?.blocked_from_stage ?? row?.stage ?? null;
     if (!candidate) return null;
@@ -234,23 +242,23 @@ export class TaskStore {
             `
               SELECT id, issue_number, stage, role, status, attempt
               FROM tasks
-              WHERE issue_number = ? AND stage = ? AND role = ?
+              WHERE project_id = ? AND issue_number = ? AND stage = ? AND role = ?
               ORDER BY id DESC
               LIMIT 1
             `
           )
-          .get(issueNumber, stage, role) as TaskRow | undefined
+          .get(this.projectId, issueNumber, stage, role) as TaskRow | undefined
       : this.db
           .prepare(
             `
               SELECT id, issue_number, stage, role, status, attempt
               FROM tasks
-              WHERE issue_number = ?
+              WHERE project_id = ? AND issue_number = ?
               ORDER BY id DESC
               LIMIT 1
             `
           )
-          .get(issueNumber) as TaskRow | undefined;
+          .get(this.projectId, issueNumber) as TaskRow | undefined;
     return row ? mapTask(row) : null;
   }
 
@@ -260,10 +268,10 @@ export class TaskStore {
         `
           SELECT COUNT(*) as count
           FROM tasks
-          WHERE issue_number = ? AND stage = ? AND status = 'succeeded'
+          WHERE project_id = ? AND issue_number = ? AND stage = ? AND status = 'succeeded'
         `
       )
-      .get(issueNumber, stage) as { count: number };
+      .get(this.projectId, issueNumber, stage) as { count: number };
     return row.count;
   }
 
@@ -273,10 +281,10 @@ export class TaskStore {
         `
           SELECT COUNT(*) as count
           FROM tasks
-          WHERE issue_number = ? AND stage = 'dev' AND status = 'succeeded'
+          WHERE project_id = ? AND issue_number = ? AND stage = 'dev' AND status = 'succeeded'
         `
       )
-      .get(issueNumber) as { count: number };
+      .get(this.projectId, issueNumber) as { count: number };
     // First dev run is the initial run, not a retry. Retries start from the second success.
     return Math.max(0, row.count - 1);
   }
@@ -296,8 +304,8 @@ export class TaskStore {
     };
 
     const rows = issueNumber != null
-      ? this.db.prepare(`SELECT * FROM tasks WHERE issue_number = ? ORDER BY id DESC LIMIT 200`).all(issueNumber) as unknown as FullRow[]
-      : this.db.prepare(`SELECT * FROM tasks ORDER BY id DESC LIMIT 500`).all() as unknown as FullRow[];
+      ? this.db.prepare(`SELECT * FROM tasks WHERE project_id = ? AND issue_number = ? ORDER BY id DESC LIMIT 200`).all(this.projectId, issueNumber) as unknown as FullRow[]
+      : this.db.prepare(`SELECT * FROM tasks WHERE project_id = ? ORDER BY id DESC LIMIT 500`).all(this.projectId) as unknown as FullRow[];
 
     return rows.map((r) => ({
       ...mapTask(r),

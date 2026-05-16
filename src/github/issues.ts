@@ -100,11 +100,43 @@ export async function setPipelineStage(
       issue_number: issue.number,
       labels
     });
+    const verify = await client.issues.get({
+      owner: config.githubOwner,
+      repo: config.githubRepo,
+      issue_number: issue.number,
+    });
+    const verifiedLabels = verify.data.labels
+      .map((label) => (typeof label === "string" ? label : (label.name ?? "")))
+      .filter(Boolean);
+    const verifiedStage = readPipelineStage(verifiedLabels);
+    if (verifiedStage !== stage) {
+      console.error("[setPipelineStage] post-set verification mismatch", {
+        owner: config.githubOwner,
+        repo: config.githubRepo,
+        issueNumber: issue.number,
+        expectedStage: stage,
+        targetLabel,
+        requestedLabels: labels,
+        verifiedLabels,
+        verifiedStage,
+      });
+      return false;
+    }
     return true;
   } catch (error) {
-    const status = (error as { status?: number }).status;
+    const err = error as { status?: number; message?: string; response?: { data?: { message?: string } } };
+    const status = err.status;
+    const message = err.response?.data?.message ?? err.message ?? String(error);
     if (status === 403) {
-      // Token cannot modify issue labels; continue in best-effort mode.
+      console.error("[setPipelineStage] setLabels forbidden", {
+        owner: config.githubOwner,
+        repo: config.githubRepo,
+        issueNumber: issue.number,
+        targetLabel,
+        labels,
+        status,
+        message,
+      });
       return false;
     }
     if (cannotCreateLabels && (status === 422 || status === 403 || status === 404)) {
@@ -113,6 +145,15 @@ export async function setPipelineStage(
           `Create pipeline labels in the repository first (pipeline:todo/dev/review/fix/blocked/done).`
       );
     }
+    console.error("[setPipelineStage] setLabels failed", {
+      owner: config.githubOwner,
+      repo: config.githubRepo,
+      issueNumber: issue.number,
+      targetLabel,
+      labels,
+      status,
+      message,
+    });
     throw error;
   }
 }

@@ -128,7 +128,7 @@ function buildAppConfig(
     agentTimeoutMs: coordinator.agent_timeout_ms ?? 0,
     agentIdleTimeoutMs: coordinator.agent_idle_timeout_ms ?? 300_000,
     agentMaxRetries: coordinator.max_retries ?? 3,
-    coordinatorDbPath: coordinator.db_path ?? ".potts/coordinator.sqlite",
+    coordinatorDbPath: coordinator.db_path ?? ".potts/potts.sqlite",
     workspacePath: coordinator.workspace,
     maxReviewFixLoops: Math.max(1, coordinator.max_review_fix_loops ?? 3),
     skillsDir,
@@ -189,6 +189,18 @@ export function loadAllProjects(configPath = "potts.toml"): ProjectConfig[] {
   }
 
   return results;
+}
+
+export function loadSkillsDir(configPath = "potts.toml"): string {
+  const resolvedConfigPath = resolve(configPath);
+  const codeDefault = resolve(dirname(resolvedConfigPath), "../potts-skills");
+  try {
+    const toml = parse(readFileSync(resolvedConfigPath, "utf8")) as unknown as TomlConfig;
+    if (toml.skills?.dir) return resolveSkillsDir(toml.skills.dir, resolvedConfigPath);
+  } catch {
+    // No config file (or invalid TOML): use baked-in default.
+  }
+  return codeDefault;
 }
 
 function resolveSkillsDir(configuredDir: string | undefined, resolvedConfigPath: string): string {

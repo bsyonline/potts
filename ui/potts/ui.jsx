@@ -25,6 +25,7 @@ const Icon = ({ name, size = 16, className = "", style }) => {
     comment: <><path d="M2.5 3.5h11v7h-5l-3 2.5v-2.5h-3z"/></>,
     clock: <><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/></>,
     sparkle: <><path d="M8 2v3M8 11v3M2 8h3M11 8h3M4 4l2 2M10 10l2 2M12 4l-2 2M6 10l-2 2"/></>,
+    tool: <><path d="M10.5 2.5a3 3 0 0 0-3 3 3 3 0 0 0 .25 1.2L2.5 12v1.5H4l5.3-5.25a3 3 0 0 0 1.2.25 3 3 0 0 0 3-3 3 3 0 0 0-.6-1.8L11 5.5V4l-1-1h-1.5l1.6-1.6a3 3 0 0 0 .4.1z"/></>,
     file: <><path d="M3.5 1.5h6L13 5v9.5h-9.5z"/><path d="M9.5 1.5V5h3.5"/></>,
     search: <><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></>,
     bell: <><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.5H3z"/><path d="M6.5 13a1.5 1.5 0 0 0 3 0"/></>,
@@ -148,6 +149,7 @@ const Sidebar = ({ view, setView, projects, activeProjectId, setActiveProjectId,
     { id: "activity", label: "Activity",  icon: "activity" },
     { id: "agents",   label: "Agents",    icon: "agents" },
     { id: "skills",   label: "Skills",    icon: "sparkle" },
+    { id: "tools",    label: "Tools",     icon: "tool" },
     { id: "settings", label: "Settings",  icon: "settings" },
   ];
 

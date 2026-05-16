@@ -6,7 +6,7 @@ import { useAddProject, useDeleteProject } from '../../hooks/useIpc'
 
 // ── Add Project modal ──────────────────────────────────────────────
 
-const EMPTY_FORM: AddProjectInput = { owner: '', repo: '', workspace: '', name: '', baseBranch: 'main', backend: '', model: '' }
+const EMPTY_FORM: AddProjectInput = { owner: '', repo: '', workspace: '', name: '', baseBranch: 'main' }
 
 function AddProjectModal({ onClose, onSuccess }: { onClose: () => void; onSuccess: (projectId: string) => void }) {
   const [form, setForm] = useState<AddProjectInput>(EMPTY_FORM)
@@ -25,8 +25,6 @@ function AddProjectModal({ onClose, onSuccess }: { onClose: () => void; onSucces
       workspace:  form.workspace.trim(),
       name:       form.name?.trim() || undefined,
       baseBranch: form.baseBranch?.trim() || 'main',
-      backend:    form.backend?.trim() || undefined,
-      model:      form.model?.trim() || undefined,
     }
     const result = await addProject(input)
     if (result.ok) {
@@ -65,14 +63,6 @@ function AddProjectModal({ onClose, onSuccess }: { onClose: () => void; onSucces
             <label>
               <span>Base branch</span>
               <input value={form.baseBranch} onChange={(e) => set('baseBranch', e.target.value)} placeholder="main" />
-            </label>
-            <label>
-              <span>Backend</span>
-              <input value={form.backend} onChange={(e) => set('backend', e.target.value)} placeholder="opencode or codex (optional)" />
-            </label>
-            <label>
-              <span>Model</span>
-              <input value={form.model} onChange={(e) => set('model', e.target.value)} placeholder="anthropic/claude-sonnet-4-5 (optional)" />
             </label>
           </div>
           {err && <div className="modal-error"><Icon name="warning" size={13} /> {err}</div>}
@@ -117,6 +107,8 @@ export const ProjectsView = ({ projects, activeProjectId, onSelectProject, issue
     if (result.ok) {
       setConfirmDelete(null)
       onProjectDeleted?.()
+    } else {
+      console.error('[ProjectsView] deleteProject failed:', result.error)
     }
   }
 

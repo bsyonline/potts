@@ -12,8 +12,10 @@ export const IPC = {
   GET_ISSUES:        'potts:get-issues',
   GET_TASKS:         'potts:get-tasks',
   GET_DIFF:          'potts:get-diff',
-  GET_SETTINGS:      'potts:get-settings',
-  UPDATE_SETTINGS:   'potts:update-settings',
+  GET_SETTINGS:         'potts:get-settings',
+  UPDATE_SETTINGS:      'potts:update-settings',
+  GET_GLOBAL_SETTINGS:  'potts:get-global-settings',
+  UPDATE_GLOBAL_SETTINGS: 'potts:update-global-settings',
   START_PROJECT:     'potts:start-project',
   STOP_PROJECT:      'potts:stop-project',
   WINDOW_CONTROL:    'potts:window-control',
@@ -43,7 +45,10 @@ export const IPC = {
   SET_AGENT_STAGE_DEFAULT_SKILL: 'potts:set-agent-stage-default-skill',
   DELETE_AGENT_STAGE_DEFAULT_SKILL: 'potts:delete-agent-stage-default-skill',
   GET_PIPELINE_SKILLS_STATUS: 'potts:get-pipeline-skills-status',
+  GET_ALL_SKILLS_STATUS: 'potts:get-all-skills-status',
   INSTALL_PIPELINE_SKILL: 'potts:install-pipeline-skill',
+  INSTALL_SKILL: 'potts:install-skill',
+  GET_SKILL_BODY: 'potts:get-skill-body',
 
   ADD_PROJECT:       'potts:add-project',
   DELETE_PROJECT:    'potts:delete-project',
@@ -143,6 +148,10 @@ export interface TaskRecord {
   finishedAt: string | null
 }
 
+export interface GlobalSettings {
+  githubToken: string   // masked on read: '••••••••' + last 4 chars
+}
+
 export interface ProjectSettings {
   maxReviewFixLoops: number
   pollIntervalMs: number
@@ -153,7 +162,6 @@ export interface ProjectSettings {
   agentModel: string
   githubOwner: string
   githubRepo: string
-  githubToken: string   // masked on read: '••••••••' + last 4 chars
 }
 
 // ─── Create issue input ────────────────────────────────────────
@@ -251,9 +259,28 @@ export interface PipelineSkillStatus {
   recommendedInstallCommand: string | null
 }
 
+export interface SkillStatus {
+  skillId: string
+  stage: 'dev' | 'review' | 'fix' | null
+  backend: 'claude' | 'codex' | 'opencode'
+  skillName: string
+  installed: boolean
+  builtInPath: string
+  builtInAvailable: boolean
+  resolvedPath: string | null
+  expectedPaths: string[]
+  recommendedInstallPath: string | null
+  recommendedInstallCommand: string | null
+}
+
 export interface InstallPipelineSkillInput {
   backend: 'claude' | 'codex' | 'opencode'
   stage: 'dev' | 'review' | 'fix'
+}
+
+export interface InstallSkillInput {
+  backend: 'claude' | 'codex' | 'opencode'
+  skillId: string
 }
 
 export interface InstallPipelineSkillResult {

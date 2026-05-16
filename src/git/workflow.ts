@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -8,6 +9,22 @@ import type { IssueRef } from "../types.js";
 const execFileAsync = promisify(execFile);
 const REQUIRED_PR_BODY_SECTIONS = ["What changed", "Why", "How verified", "Risks"] as const;
 
+function resolveGitBinary(): string {
+  const candidates = [
+    process.env.POTTS_GIT_BIN,
+    "/usr/bin/git",
+    "/opt/homebrew/bin/git",
+    "/usr/local/bin/git",
+  ].filter(Boolean) as string[];
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return "git";
+}
+
+const GIT_BIN = resolveGitBinary();
+
 export interface PrBodyValidationResult {
   ok: boolean;
   missing: string[];
@@ -15,7 +32,7 @@ export interface PrBodyValidationResult {
 
 async function runGit(config: AppConfig, args: string[]): Promise<string> {
   try {
-    const { stdout } = await execFileAsync("git", args, {
+    const { stdout } = await execFileAsync(GIT_BIN, args, {
       cwd: config.workspacePath,
       encoding: "utf8"
     });
@@ -23,7 +40,13 @@ async function runGit(config: AppConfig, args: string[]): Promise<string> {
   } catch (err: any) {
     const stderr = (err.stderr ?? "").trim();
     const stdout = (err.stdout ?? "").trim();
-    throw new Error(`git ${args.join(" ")} failed: ${stderr || stdout || "unknown error"}`);
+    const code = err?.code ?? "unknown";
+    const signal = err?.signal ?? "none";
+    const message = err?.message ?? "";
+    throw new Error(
+      `${GIT_BIN} ${args.join(" ")} failed (code=${code}, signal=${signal}): ` +
+      `${stderr || stdout || message || "unknown error"}`
+    );
   }
 }
 
@@ -93,7 +116,7 @@ function slugify(value: string): string {
 
 async function branchExists(config: AppConfig, branch: string): Promise<boolean> {
   try {
-    await execFileAsync("git", ["show-ref", "--verify", `refs/heads/${branch}`], {
+    await execFileAsync(GIT_BIN, ["show-ref", "--verify", `refs/heads/${branch}`], {
       cwd: config.workspacePath
     });
     return true;
@@ -104,7 +127,7 @@ async function branchExists(config: AppConfig, branch: string): Promise<boolean>
 
 async function remoteBranchExists(config: AppConfig, branch: string): Promise<boolean> {
   try {
-    await execFileAsync("git", ["ls-remote", "--exit-code", "--heads", config.gitRemote, branch], {
+    await execFileAsync(GIT_BIN, ["ls-remote", "--exit-code", "--heads", config.gitRemote, branch], {
       cwd: config.workspacePath
     });
     return true;
@@ -179,7 +202,7 @@ export async function ensureBranch(config: AppConfig, branch: string): Promise<v
 
   let exists = false;
   try {
-    await execFileAsync("git", ["rev-parse", "--verify", branch], { cwd: config.workspacePath });
+    await execFileAsync(GIT_BIN, ["rev-parse", "--verify", branch], { cwd: config.workspacePath });
     exists = true;
   } catch {
     exists = false;
@@ -193,16 +216,14 @@ export async function ensureBranch(config: AppConfig, branch: string): Promise<v
   const baseBranch = await resolveBaseBranch(config);
   if (await remoteBranchExists(config, baseBranch)) {
     await runGit(config, ["fetch", config.gitRemote, baseBranch]);
-    if (!(await branchExists(config, baseBranch))) {
-      await runGit(config, ["checkout", "-b", baseBranch, `${config.gitRemote}/${baseBranch}`]);
-    } else {
-      await runGit(config, ["checkout", baseBranch]);
-      await mergeRemoteBaseWithRecovery(config, baseBranch);
-    }
+    // Create issue branch directly from remote base to avoid checkouting local base branch.
+    await runGit(config, ["checkout", "-b", branch, `${config.gitRemote}/${baseBranch}`]);
+    return;
   } else if (await branchExists(config, baseBranch)) {
-    await runGit(config, ["checkout", baseBranch]);
+    // Fall back to local base only when remote base does not exist.
+    await runGit(config, ["checkout", "-b", branch, baseBranch]);
+    return;
   }
-
   await runGit(config, ["checkout", "-b", branch]);
 }
 

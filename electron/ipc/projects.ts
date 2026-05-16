@@ -1,10 +1,24 @@
 import { ipcMain } from 'electron'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { CoordinatorManager } from '../../src/coordinator-manager.js'
-import { loadAllProjects } from '../../src/config.js'
+import type { ProjectConfig } from '../../src/coordinator-manager.js'
+import type { ProjectStore } from '../../src/storage/project-store.js'
 import type { ProjectInfo, AddProjectInput } from './ipc-types.js'
 import { IPC } from './ipc-types.js'
+
+const ENV_PATH = resolve(process.cwd(), '.env')
+
+function patchEnv(key: string, value: string): void {
+  let content = existsSync(ENV_PATH) ? readFileSync(ENV_PATH, 'utf8') : ''
+  const lineRe = new RegExp(`^${key}=.*$`, 'm')
+  if (lineRe.test(content)) {
+    content = content.replace(lineRe, `${key}=${value}`)
+  } else {
+    content = content.trimEnd() + (content ? '\n' : '') + `${key}=${value}\n`
+  }
+  writeFileSync(ENV_PATH, content, 'utf8')
+}
 
 // Auto-generate a UI color from a string hash
 function colorForId(id: string): string {
@@ -19,61 +33,11 @@ function glyphFor(name: string): string {
   return (name[0] ?? '?').toUpperCase()
 }
 
-/** Remove the [[projects]] block with the given id from the raw TOML string */
-function removeProjectBlock(raw: string, projectId: string): string {
-  const lines = raw.split('\n')
-  let blockStart = -1
-  let blockEnd = lines.length
-
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim() === '[[projects]]') {
-      // Find end of this block (next [[projects]] or end of file)
-      let j = i + 1
-      while (j < lines.length && lines[j].trim() !== '[[projects]]') j++
-      // Check if this block has our id
-      const idLine = lines.slice(i, j).find((l) => /^\s*id\s*=/.test(l))
-      const match = idLine?.match(/^\s*id\s*=\s*["'](.+?)["']/)
-      if (match && match[1] === projectId) {
-        blockStart = i
-        blockEnd = j
-        break
-      }
-    }
-  }
-
-  if (blockStart === -1) return raw
-  const kept = [...lines.slice(0, blockStart), ...lines.slice(blockEnd)]
-  return kept.join('\n').replace(/\n{3,}/g, '\n\n')
-}
-
-/** Append a new [[projects]] block to the raw TOML string */
-function appendProjectBlock(raw: string, input: AddProjectInput): string {
-  const id = `${input.owner}-${input.repo}`
-  const name = input.name ?? input.repo
-  const lines: string[] = [
-    '',
-    '[[projects]]',
-    `id    = "${id}"`,
-    `name  = "${name}"`,
-    '',
-    '[projects.github]',
-    `owner = "${input.owner}"`,
-    `repo  = "${input.repo}"`,
-  ]
-  if (input.baseBranch) lines.push(`base_branch = "${input.baseBranch}"`)
-  lines.push('')
-  lines.push('[projects.coordinator]')
-  lines.push(`workspace = "${input.workspace}"`)
-  if (input.backend || input.model) {
-    lines.push('')
-    lines.push('[projects.agent]')
-    if (input.backend) lines.push(`backend = "${input.backend}"`)
-    if (input.model)   lines.push(`model   = "${input.model}"`)
-  }
-  return raw.trimEnd() + '\n' + lines.join('\n') + '\n'
-}
-
-export function registerProjectsHandler(manager: CoordinatorManager): void {
+export function registerProjectsHandler(
+  manager: CoordinatorManager,
+  projectStore: ProjectStore,
+  defaults: { githubToken: string; skillsDir: string }
+): void {
   ipcMain.handle(IPC.GET_PROJECTS, async (): Promise<ProjectInfo[]> => {
     return manager.getProjects().map((p) => ({
       id: p.id,
@@ -105,15 +69,36 @@ export function registerProjectsHandler(manager: CoordinatorManager): void {
 
   ipcMain.handle(IPC.ADD_PROJECT, async (_, input: AddProjectInput): Promise<{ ok: boolean; projectId?: string; error?: string }> => {
     try {
-      const configPath = resolve('potts.toml')
-      const raw = readFileSync(configPath, 'utf8')
-      const updated = appendProjectBlock(raw, input)
-      writeFileSync(configPath, updated, 'utf8')
-      const fresh = loadAllProjects()
-      for (const p of fresh) {
-        manager.addProject(p)
-      }
+      const githubToken = process.env.GITHUB_TOKEN ?? defaults.githubToken
       const projectId = `${input.owner}-${input.repo}`
+      const cfg: ProjectConfig = {
+        id: projectId,
+        name: input.name ?? input.repo,
+        description: undefined,
+        language: undefined,
+        color: undefined,
+        glyph: undefined,
+        githubToken,
+        githubOwner: input.owner,
+        githubRepo: input.repo,
+        baseBranch: input.baseBranch ?? 'main',
+        gitRemote: 'origin',
+        pollIntervalMs: 5000,
+        agentTimeoutMs: 0,
+        agentIdleTimeoutMs: 300000,
+        agentMaxRetries: 3,
+        coordinatorDbPath: `.potts/potts.sqlite`,
+        workspacePath: input.workspace,
+        maxReviewFixLoops: 3,
+        skillsDir: defaults.skillsDir,
+        devCommand: '',
+        reviewCommand: '',
+        fixCommand: '',
+        agentBackend: 'opencode',
+        agentModel: input.model,
+      }
+      projectStore.upsertProject(cfg)
+      manager.addProject(cfg)
       return { ok: true, projectId }
     } catch (e) {
       return { ok: false, error: String(e) }
@@ -122,11 +107,8 @@ export function registerProjectsHandler(manager: CoordinatorManager): void {
 
   ipcMain.handle(IPC.DELETE_PROJECT, async (_, projectId: string): Promise<{ ok: boolean; error?: string }> => {
     try {
-      const configPath = resolve('potts.toml')
-      const raw = readFileSync(configPath, 'utf8')
-      const updated = removeProjectBlock(raw, projectId)
-      writeFileSync(configPath, updated, 'utf8')
       manager.removeProject(projectId)
+      projectStore.deleteProject(projectId)
       return { ok: true }
     } catch (e) {
       return { ok: false, error: String(e) }

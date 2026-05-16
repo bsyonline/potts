@@ -17,7 +17,16 @@ const App = () => {
   const [reviewIssue, setReviewIssue] = useS(null);
 
   const [tweaks, setTweak] = window.useTweaks(TWEAK_DEFAULTS);
-  const [agentSkills, setAgentSkills] = useS(window.OrchestraData.SEED_AGENT_SKILLS);
+  const [agentSkills, setAgentSkills] = useS(() => {
+    try { const v = localStorage.getItem("potts.agentSkills"); if (v) return JSON.parse(v); } catch {}
+    return window.OrchestraData.SEED_AGENT_SKILLS;
+  });
+  const [skills, setSkills] = useS(() => {
+    try { const v = localStorage.getItem("potts.skills"); if (v) return JSON.parse(v); } catch {}
+    return window.OrchestraData.SEED_SKILLS;
+  });
+  React.useEffect(() => { try { localStorage.setItem("potts.skills", JSON.stringify(skills)); } catch {} }, [skills]);
+  React.useEffect(() => { try { localStorage.setItem("potts.agentSkills", JSON.stringify(agentSkills)); } catch {} }, [agentSkills]);
   const [brainstorms, setBrainstorms] = useS(window.OrchestraData.SEED_BRAINSTORMS);
   const [plans, setPlans] = useS(window.OrchestraData.SEED_PLANS);
   const [openBrainstorm, setOpenBrainstorm] = useS(null);
@@ -156,7 +165,8 @@ const App = () => {
           )}
           {view === "activity" && <ActivityView project={activeProject} activity={sim.activity} agents={sim.agentState} />}
           {view === "agents" && <AgentsView project={activeProject} agents={sim.agentState} issues={sim.issues} agentSkills={agentSkills} />}
-          {view === "skills" && <SkillsView agents={sim.agentState.filter(a => projectAgents.some(p => p.id === a.id))} agentSkills={agentSkills} onToggleAgentSkill={onToggleAgentSkill} />}
+          {view === "skills" && <SkillsView agents={sim.agentState.filter(a => projectAgents.some(p => p.id === a.id))} agentSkills={agentSkills} onToggleAgentSkill={onToggleAgentSkill} skills={skills} setSkills={setSkills} />}
+          {view === "tools" && <ToolsView skills={skills} />}
           {view === "settings" && <SettingsView project={activeProject} />}
         </main>
 

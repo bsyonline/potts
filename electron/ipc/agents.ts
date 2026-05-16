@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { app, ipcMain } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parse } from 'smol-toml'
@@ -23,8 +23,28 @@ function shQuote(value: string): string {
   return `'${value.replace(/'/g, `'"'"'`)}'`
 }
 
+function resolveBuiltInSkillsDir(): string {
+  const envDir = process.env['POTTS_SKILLS_DIR']
+  if (envDir && existsSync(envDir)) return envDir
+
+  const candidates = [
+    resolve(process.cwd(), 'skills'),
+    resolve(app.getAppPath(), 'skills'),
+    resolve(process.resourcesPath, 'skills'),
+    resolve(process.resourcesPath, 'app.asar.unpacked', 'skills'),
+  ]
+  for (const dir of candidates) {
+    if (existsSync(dir)) return dir
+  }
+  return candidates[0]!
+}
+
+function builtInSkillPath(skillName: string): string {
+  return resolve(resolveBuiltInSkillsDir(), skillName, 'SKILL.md')
+}
+
 function candidateSkillPaths(skillName: string, backend: Backend): string[] {
-  const projectPath = resolve(process.cwd(), 'skills', skillName, 'SKILL.md')
+  const projectPath = builtInSkillPath(skillName)
   const userPath = HOME ? resolve(HOME, `.${backend}`, 'skills', skillName, 'SKILL.md') : ''
   const candidates = [projectPath, userPath].filter(Boolean)
 
@@ -51,6 +71,30 @@ function candidateSkillPaths(skillName: string, backend: Backend): string[] {
   return candidates
 }
 
+function installedCandidateSkillPaths(skillName: string, backend: Backend): string[] {
+  const userPath = HOME ? resolve(HOME, `.${backend}`, 'skills', skillName, 'SKILL.md') : ''
+  const candidates = [userPath].filter(Boolean)
+  const pluginRoot = HOME ? resolve(HOME, `.${backend}`, 'plugins', 'cache') : ''
+  if (!pluginRoot || !existsSync(pluginRoot)) return candidates
+  try {
+    for (const marketplace of readdirSync(pluginRoot, { withFileTypes: true })) {
+      if (!marketplace.isDirectory()) continue
+      const marketplaceDir = resolve(pluginRoot, marketplace.name)
+      for (const plugin of readdirSync(marketplaceDir, { withFileTypes: true })) {
+        if (!plugin.isDirectory()) continue
+        const pluginDir = resolve(marketplaceDir, plugin.name)
+        for (const version of readdirSync(pluginDir, { withFileTypes: true })) {
+          if (!version.isDirectory()) continue
+          candidates.push(resolve(pluginDir, version.name, 'skills', skillName, 'SKILL.md'))
+        }
+      }
+    }
+  } catch {
+    // best effort only
+  }
+  return candidates
+}
+
 function getPipelineSkillsStatus() {
   const backends: Backend[] = ['claude', 'codex', 'opencode']
   const stages: PipelineStageKey[] = ['dev', 'review', 'fix']
@@ -58,16 +102,68 @@ function getPipelineSkillsStatus() {
   return stages.flatMap((stage) => {
     const skillName = PIPELINE_SKILL_NAMES[stage]
     return backends.map((backend) => {
-      const projectSkillPath = resolve(process.cwd(), 'skills', skillName, 'SKILL.md')
+      const projectSkillPath = builtInSkillPath(skillName)
       const builtInAvailable = existsSync(projectSkillPath)
       const preferredUserPath = HOME ? resolve(HOME, `.${backend}`, 'skills', skillName, 'SKILL.md') : null
-      const expectedPaths = candidateSkillPaths(skillName, backend)
+      const expectedPaths = installedCandidateSkillPaths(skillName, backend)
       const resolvedPath = expectedPaths.find((path) => existsSync(path)) ?? null
       const recommendedInstallCommand = preferredUserPath
         ? `mkdir -p ${shQuote(dirname(preferredUserPath))} && cp ${shQuote(projectSkillPath)} ${shQuote(preferredUserPath)}`
         : null
 
       return {
+        skillId: skillName,
+        stage,
+        backend,
+        skillName,
+        installed: Boolean(resolvedPath),
+        builtInPath: projectSkillPath,
+        builtInAvailable,
+        resolvedPath,
+        expectedPaths,
+        recommendedInstallPath: preferredUserPath,
+        recommendedInstallCommand,
+      }
+    })
+  })
+}
+
+function listBuiltInSkillNames(): string[] {
+  const skillsRoot = resolveBuiltInSkillsDir()
+  if (!existsSync(skillsRoot)) return []
+  try {
+    return readdirSync(skillsRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .filter((name) => existsSync(resolve(skillsRoot, name, 'SKILL.md')))
+      .sort((a, b) => a.localeCompare(b))
+  } catch {
+    return []
+  }
+}
+
+function stageForSkillName(skillName: string): PipelineStageKey | null {
+  const found = (Object.entries(PIPELINE_SKILL_NAMES) as Array<[PipelineStageKey, string]>)
+    .find(([, value]) => value === skillName)
+  return found?.[0] ?? null
+}
+
+function getAllSkillsStatus() {
+  const backends: Backend[] = ['claude', 'codex', 'opencode']
+  const skillNames = listBuiltInSkillNames()
+  return skillNames.flatMap((skillName) => {
+    const stage = stageForSkillName(skillName)
+    return backends.map((backend) => {
+      const projectSkillPath = builtInSkillPath(skillName)
+      const builtInAvailable = existsSync(projectSkillPath)
+      const preferredUserPath = HOME ? resolve(HOME, `.${backend}`, 'skills', skillName, 'SKILL.md') : null
+      const expectedPaths = installedCandidateSkillPaths(skillName, backend)
+      const resolvedPath = expectedPaths.find((path) => existsSync(path)) ?? null
+      const recommendedInstallCommand = preferredUserPath
+        ? `mkdir -p ${shQuote(dirname(preferredUserPath))} && cp ${shQuote(projectSkillPath)} ${shQuote(preferredUserPath)}`
+        : null
+      return {
+        skillId: skillName,
         stage,
         backend,
         skillName,
@@ -85,7 +181,7 @@ function getPipelineSkillsStatus() {
 
 function installPipelineSkill(backend: Backend, stage: PipelineStageKey): { ok: boolean; installedPath?: string; error?: string } {
   const skillName = PIPELINE_SKILL_NAMES[stage]
-  const sourcePath = resolve(process.cwd(), 'skills', skillName, 'SKILL.md')
+  const sourcePath = builtInSkillPath(skillName)
   if (!existsSync(sourcePath)) {
     return { ok: false, error: `Built-in pipeline skill not found: ${sourcePath}` }
   }
@@ -102,6 +198,33 @@ function installPipelineSkill(backend: Backend, stage: PipelineStageKey): { ok: 
     return { ok: true, installedPath: targetPath }
   } catch (error) {
     return { ok: false, error: String(error) }
+  }
+}
+
+function installSkill(backend: Backend, skillId: string): { ok: boolean; installedPath?: string; error?: string } {
+  const sourcePath = builtInSkillPath(skillId)
+  if (!existsSync(sourcePath)) {
+    return { ok: false, error: `Built-in skill not found: ${sourcePath}` }
+  }
+  if (!HOME) {
+    return { ok: false, error: 'HOME is not set; cannot resolve tool skills directory' }
+  }
+  const targetPath = resolve(HOME, `.${backend}`, 'skills', skillId, 'SKILL.md')
+  try {
+    mkdirSync(dirname(targetPath), { recursive: true })
+    copyFileSync(sourcePath, targetPath)
+    return { ok: true, installedPath: targetPath }
+  } catch (error) {
+    return { ok: false, error: String(error) }
+  }
+}
+
+function getSkillBody(skillId: string): string {
+  const sourcePath = builtInSkillPath(skillId)
+  try {
+    return existsSync(sourcePath) ? readFileSync(sourcePath, 'utf8') : ''
+  } catch {
+    return ''
   }
 }
 
@@ -278,8 +401,13 @@ export function registerAgentsHandler(manager: CoordinatorManager): void {
   })
 
   ipcMain.handle(IPC.GET_PIPELINE_SKILLS_STATUS, () => getPipelineSkillsStatus())
+  ipcMain.handle(IPC.GET_ALL_SKILLS_STATUS, () => getAllSkillsStatus())
   ipcMain.handle(IPC.INSTALL_PIPELINE_SKILL, (_, input: { backend: Backend; stage: PipelineStageKey }) => {
     return installPipelineSkill(input.backend, input.stage)
   })
+  ipcMain.handle(IPC.INSTALL_SKILL, (_, input: { backend: Backend; skillId: string }) => {
+    return installSkill(input.backend, input.skillId)
+  })
+  ipcMain.handle(IPC.GET_SKILL_BODY, (_, skillId: string) => getSkillBody(skillId))
 
 }

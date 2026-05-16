@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain } from 'electron'
+import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { config as dotenvConfig } from 'dotenv'
 
@@ -6,7 +7,8 @@ import { config as dotenvConfig } from 'dotenv'
 dotenvConfig({ path: resolve(process.cwd(), '.env') })
 
 import { CoordinatorManager } from '../src/coordinator-manager.js'
-import { loadAllProjects } from '../src/config.js'
+import { loadAllProjects, loadSkillsDir } from '../src/config.js'
+import { ProjectStore } from '../src/storage/project-store.js'
 import { registerProjectsHandler } from './ipc/projects.js'
 import { registerIssuesHandler } from './ipc/issues.js'
 import { registerDiffHandler } from './ipc/diff.js'
@@ -19,6 +21,7 @@ const isDev = !app.isPackaged
 
 let mainWindow: BrowserWindow | null = null
 let manager: CoordinatorManager | null = null
+let projectStore: ProjectStore | null = null
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -49,18 +52,26 @@ function createWindow(): void {
 app.whenReady().then(() => {
   createWindow()
 
-  // Load projects — gracefully handle missing GITHUB_TOKEN (demo mode)
-  let projects: ReturnType<typeof loadAllProjects> = []
+  const skillsDir = loadSkillsDir()
+  const githubToken = process.env.GITHUB_TOKEN ?? ""
+  projectStore = new ProjectStore(resolve(process.cwd(), '.potts', 'potts.sqlite'))
+
+  // Bootstrap DB from legacy potts.toml once.
   try {
-    projects = loadAllProjects()
+    const legacyTomlPath = resolve(process.cwd(), 'potts.toml')
+    if (projectStore.count() === 0 && existsSync(legacyTomlPath)) {
+      const legacy = loadAllProjects()
+      for (const p of legacy) projectStore.upsertProject(p)
+    }
   } catch (err) {
-    console.warn('[main] Could not load projects (demo mode):', String(err))
+    console.warn('[main] Could not bootstrap projects from potts.toml:', String(err))
   }
 
+  const projects = projectStore.listProjects(githubToken, skillsDir)
   manager = new CoordinatorManager(projects)
 
   // Register all IPC handlers
-  registerProjectsHandler(manager)
+  registerProjectsHandler(manager, projectStore, { githubToken, skillsDir })
   registerIssuesHandler(manager)
   registerDiffHandler(manager)
   registerSettingsHandler(manager)

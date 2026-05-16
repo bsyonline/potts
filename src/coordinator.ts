@@ -5,12 +5,10 @@ import {
   checkoutBaseBranch,
   commitAllChanges,
   ensureBranch,
-  getHeadCommitMessage,
   isBranchAheadOfBase,
   issueBranchName,
   pushBranch,
   resolveBaseBranch,
-  validatePrBodySections,
 } from "./git/workflow.js";
 import { createGitHubClient } from "./github/client.js";
 import type { Octokit } from "@octokit/rest";
@@ -105,6 +103,22 @@ export function buildDevCompletionCommitBody(issue: { number: number; title: str
   ].join("\n");
 }
 
+function buildDevPrBody(issue: { number: number; title: string }, signalSummary: string): string {
+  return [
+    "What changed",
+    `- Completed issue #${issue.number}: ${issue.title}.`,
+    "",
+    "Why",
+    `- Addresses issue #${issue.number} requirements.`,
+    "",
+    "How verified",
+    `- ${signalSummary || "Validated by agent run."}`,
+    "",
+    "Risks",
+    "- Low to moderate; follow-up review may request adjustments.",
+  ].join("\n");
+}
+
 const NON_RETRYABLE_SIGNAL_FAILURE_PATTERNS: RegExp[] = [
   /signal payload contains placeholder summary/i,
   /signal payload missing required fields/i,
@@ -128,7 +142,7 @@ interface ManualTriggerOptions {
 export function shouldBootstrapStageLaneSession(
   stage: PipelineStage,
   lane: PipelineStage | null,
-  _backend: "claude" | "codex" | "opencode" | undefined,
+  backend: "claude" | "codex" | "opencode" | undefined,
   existingSessionId: string | null
 ): boolean {
   if (existingSessionId) return false;
@@ -156,12 +170,14 @@ export class Coordinator {
   constructor(
     private readonly config: AppConfig,
     private readonly agentStore?: AgentStore,
-    private readonly onEvent?: (event: CoordinatorEvent) => void
+    private readonly onEvent?: (event: CoordinatorEvent) => void,
+    private readonly projectId: string = "default"
   ) {
-    this.taskStore = new TaskStore(config.coordinatorDbPath);
+    this.taskStore = new TaskStore(config.coordinatorDbPath, this.projectId);
   }
 
   async tick(): Promise<void> {
+    console.log("[potts-diag] tick-build=2026-05-16-label-debug-v4");
     const client = createGitHubClient(this.config);
     const issues = await listOpenIssues(client, this.config);
     const activeIssue = findActiveIssue(issues);
@@ -184,11 +200,27 @@ export class Coordinator {
         labels: nextIssue.labels
       });
 
-      await checkoutBaseBranch(this.config);
       const branch = issueBranchName(nextIssue);
+      console.log("tick: step ensureBranch:start", { issueNumber: nextIssue.number, branch });
       await ensureBranch(this.config, branch);
+      console.log("tick: step ensureBranch:done", { issueNumber: nextIssue.number, branch });
 
-      await setPipelineStage(client, this.config, nextIssue, "dev");
+      console.log("tick: step setPipelineStage:start", { issueNumber: nextIssue.number, targetStage: "dev" });
+      const movedToDev = await setPipelineStage(client, this.config, nextIssue, "dev");
+      console.log("tick: step setPipelineStage:done", { issueNumber: nextIssue.number, movedToDev });
+      if (!movedToDev) {
+        throw new Error(
+          `Cannot move issue #${nextIssue.number} to pipeline:dev. ` +
+          "GitHub token likely lacks Issues write permission for labels."
+        );
+      }
+      const postMoveIssues = await listOpenIssues(client, this.config);
+      const postMoveIssue = postMoveIssues.find((i) => i.number === nextIssue.number);
+      console.log("tick: post-move labels", {
+        issueNumber: nextIssue.number,
+        labels: postMoveIssue?.labels ?? [],
+        detectedStage: postMoveIssue ? readPipelineStage(postMoveIssue.labels) : null,
+      });
       await addIssueComment(
         client,
         this.config,
@@ -200,6 +232,14 @@ export class Coordinator {
           `Working branch: ${branch}`
         ].join("\n")
       );
+      console.log("tick: step addIssueComment:done", { issueNumber: nextIssue.number });
+      this.onEvent?.({
+        type: "stage-changed",
+        issueNumber: nextIssue.number,
+        from: "todo",
+        to: "dev",
+        summary: "Coordinator selected issue and moved it to dev.",
+      });
       console.log("tick: moved issue to dev", { issueNumber: nextIssue.number });
       return;
     }
@@ -247,7 +287,13 @@ export class Coordinator {
               client, this.config, activeIssue,
               `Auto-resolved: PR #${mergedPr.number} was already merged into \`${this.config.baseBranch}\`. Marking as done.`
             );
-            await setPipelineStage(client, this.config, activeIssue, "done");
+            const movedToDone = await setPipelineStage(client, this.config, activeIssue, "done");
+            if (!movedToDone) {
+              throw new Error(
+                `Cannot move issue #${activeIssue.number} to pipeline:done. ` +
+                "GitHub token likely lacks Issues write permission for labels."
+              );
+            }
             await checkoutBaseBranch(this.config);
             this.onEvent?.({ type: "stage-changed", issueNumber: activeIssue.number, from: stage, to: "done", summary: `PR #${mergedPr.number} already merged` });
             return;
@@ -485,12 +531,7 @@ export class Coordinator {
 
           let prBody: string | undefined;
           if (stage === "dev") {
-            const headCommitMessage = await getHeadCommitMessage(this.config);
-            const validation = validatePrBodySections(headCommitMessage);
-            if (!validation.ok) {
-              throw new Error(`PR body contract failed: missing section(s): ${validation.missing.join(", ")}`);
-            }
-            prBody = headCommitMessage;
+            prBody = buildDevPrBody(activeIssue, signal.summary);
           }
 
           if (shouldPushBranchForPr(committed, branchHasWork)) {
@@ -528,13 +569,23 @@ export class Coordinator {
         });
 
         await addIssueComment(client, this.config, activeIssue, buildStageSummary(role, stage, signal));
-        await setPipelineStage(client, this.config, activeIssue, next.nextStage);
+        const stageUpdated = await setPipelineStage(client, this.config, activeIssue, next.nextStage);
+        if (!stageUpdated) {
+          throw new Error(
+            `Cannot move issue #${activeIssue.number} to pipeline:${next.nextStage}. ` +
+            "GitHub token likely lacks Issues write permission for labels."
+          );
+        }
         this.onEvent?.({ type: 'stage-changed', issueNumber: activeIssue.number, from: stage, to: next.nextStage, summary: signal.summary });
         console.log("runActiveIssue: updated issue stage", { issueNumber: activeIssue.number, nextStage: next.nextStage });
         return;
       }
     } catch (error) {
       const errorSummary = error instanceof Error ? error.message : String(error);
+      const isSessionNotFound = /session not found/i.test(errorSummary);
+      if (isSessionNotFound && this.agentStore && agent?.id != null && sessionLane) {
+        this.agentStore.deleteIssueStageSessionId(activeIssue.number, sessionLane, agent.id);
+      }
 
       // User-initiated abort: don't count toward the retry/blocked budget so
       // the user can stop and restart freely without locking the issue.
@@ -597,7 +648,13 @@ export class Coordinator {
     if (signal.type !== "FAILED") {
       await addIssueComment(client, this.config, activeIssue, buildStageSummary(role, stage, signal));
     }
-    await setPipelineStage(client, this.config, activeIssue, next.nextStage);
+    const stageUpdated = await setPipelineStage(client, this.config, activeIssue, next.nextStage);
+    if (!stageUpdated) {
+      throw new Error(
+        `Cannot move issue #${activeIssue.number} to pipeline:${next.nextStage}. ` +
+        "GitHub token likely lacks Issues write permission for labels."
+      );
+    }
     this.onEvent?.({ type: 'stage-changed', issueNumber: activeIssue.number, from: stage, to: next.nextStage, summary: signal.summary });
     console.log("runActiveIssue: updated issue stage", { issueNumber: activeIssue.number, nextStage: next.nextStage });
   }

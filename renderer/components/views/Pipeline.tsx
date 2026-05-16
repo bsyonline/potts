@@ -38,6 +38,10 @@ const STAGE_CUSTOM_AGENT_ROLES: Record<PipelineStageId, AgentRole | null> = {
   merged: null,
 }
 
+function displayIssueTitle(title: string): string {
+  return title.replace(/^\[(SMOKE|STRESS)\]\s*/i, '').trim()
+}
+
 const ROLE_COLORS: Record<string, string> = {
   developer: 'oklch(62% 0.16 265)',
   reviewer: 'oklch(64% 0.14 25)',
@@ -187,7 +191,7 @@ export const PipelineView = ({ project, issues, agents, totalProgress, currentSt
                     ? dev ?? agents.find((a) => a.role === 'Developer') ?? STAGE_AGENT_FALLBACKS[stage.id]
                     : stage.id === 'review'
                       ? rev ?? agents.find((a) => a.role === 'Reviewer') ?? STAGE_AGENT_FALLBACKS[stage.id]
-                      : agents.find((a) => a.role === STAGE_AGENT_ROLES[stage.id]) ?? STAGE_AGENT_FALLBACKS[stage.id]
+                      : null
                 const step = currentStepText(issue.number)
                 const prog = totalProgress(issue.number)
                 return (
@@ -202,7 +206,7 @@ export const PipelineView = ({ project, issues, agents, totalProgress, currentSt
                         {issue.labels.slice(0, 2).map((l) => <Pill key={l} tone={labelTone(l)}>{l}</Pill>)}
                       </div>
                     </div>
-                    <div className="issue-card-title">{issue.title}</div>
+                    <div className="issue-card-title">{displayIssueTitle(issue.title)}</div>
                     {step && (
                       <div className="issue-step">
                         <span className={`step-dot step-${step.actor}`} />
@@ -216,7 +220,9 @@ export const PipelineView = ({ project, issues, agents, totalProgress, currentSt
                     )}
                     <div className="issue-card-foot">
                       <div className="issue-actors">
-                        <Avatar agent={stageAgent} size={20} ring={'busy' in stageAgent ? stageAgent.busy : false} />
+                        {stageAgent && stage.id !== 'queued' && stage.id !== 'merged' && (
+                          <Avatar agent={stageAgent} size={20} ring={'busy' in stageAgent ? stageAgent.busy : false} />
+                        )}
                         {dev && <Avatar agent={dev} size={20} ring />}
                         {rev && <Avatar agent={rev} size={20} ring />}
                       </div>

@@ -3,6 +3,10 @@ import type { IssueUI, ProjectInfo, AgentDefinitionUI, PipelineStageConfigUI } f
 import { Icon, Pill, Avatar, StatusBadge, Topbar, Empty, labelTone } from '../ui'
 import type { SimAgent } from '../../hooks/useSimulation'
 import { useAgentStore, usePipelineConfig, useIssueAgentOverrides, useAgentLog, isElectron } from '../../hooks/useIpc'
+
+function displayIssueTitle(title: string): string {
+  return title.replace(/^\[(SMOKE|STRESS)\]\s*/i, '').trim()
+}
 export const IssuesView = ({ project, issues, agents, selectedIssue, setSelectedIssue, onOpenReview, syncError, syncing, onSync, onIssueCreated, onIssueDeleted, onGoToSkills }: {
   project: ProjectInfo
   issues: IssueUI[]
@@ -26,7 +30,7 @@ export const IssuesView = ({ project, issues, agents, selectedIssue, setSelected
     if (filter === 'open' && status === 'merged') return false
     if (filter === 'merged' && status !== 'merged') return false
     if (filter === 'active' && (status === 'queued' || status === 'merged')) return false
-    if (query && !`${i.number} ${i.title}`.toLowerCase().includes(query.toLowerCase())) return false
+    if (query && !`${i.number} ${displayIssueTitle(i.title)}`.toLowerCase().includes(query.toLowerCase())) return false
     return true
   }).sort((a, b) => a.number - b.number)
 
@@ -78,7 +82,7 @@ export const IssuesView = ({ project, issues, agents, selectedIssue, setSelected
               <div key={i.number} className={`issue-row ${isSel ? 'active' : ''}`} onClick={() => setSelectedIssue(i.number)}>
                 <div className="issue-row-num">#{i.number}</div>
                 <div className="issue-row-main">
-                  <div className="issue-row-title">{i.title}</div>
+                  <div className="issue-row-title">{displayIssueTitle(i.title)}</div>
                   <div className="issue-row-meta">
                     <StatusBadge status={i.status} />
                     {i.labels.slice(0, 2).map((l) => <Pill key={l} tone={labelTone(l)}>{l}</Pill>)}
@@ -307,8 +311,9 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted, onGoToSk
   }, [issue.number])
 
   useEffect(() => {
+    if (!agentRunning) return
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [logLines])
+  }, [logLines, agentRunning])
 
   const persistedOverrideMap = useMemo(() => {
     const map: Record<string, number> = {}
@@ -424,7 +429,7 @@ const IssueDetail = ({ issue, agents, onOpenReview, project, onDeleted, onGoToSk
       <div className="issue-detail-head">
         <div>
           <div className="issue-detail-num">{issue.author} · #{issue.number}</div>
-          <h2>{issue.title}</h2>
+          <h2>{displayIssueTitle(issue.title)}</h2>
           <div className="issue-detail-meta">
             <StatusBadge status={issue.status} />
             {issue.labels.map((l) => <Pill key={l} tone={labelTone(l)}>{l}</Pill>)}

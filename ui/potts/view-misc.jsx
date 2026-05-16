@@ -144,11 +144,11 @@ const AddAgentModal = ({ onClose, onAdd }) => {
         <div className="modal-body">
           <div className="modal-row"><label>Name</label><input autoFocus value={name} onChange={e=>setName(e.target.value)} placeholder="e.g. Bashir" /></div>
           <div className="modal-row"><label>Role</label>
-            <div className="seg">
-              {["Developer","Reviewer","Scheduler"].map(r => (
-                <button key={r} type="button" className={role===r?"on":""} onClick={()=>setRole(r)}>{r}</button>
+            <select className="modal-select" value={role} onChange={e=>setRole(e.target.value)}>
+              {["PM","Architect","Developer","Reviewer","Scheduler"].map(r => (
+                <option key={r} value={r}>{r}</option>
               ))}
-            </div>
+            </select>
           </div>
           <div className="modal-row"><label>Model</label>
             <select value={model} onChange={e=>setModel(e.target.value)}>

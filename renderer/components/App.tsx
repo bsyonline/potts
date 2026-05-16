@@ -1,38 +1,14 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
 import type { IssueUI, ProjectInfo } from '../../electron/ipc/ipc-types'
-import { WindowChrome, Sidebar, Icon, Pill } from './ui'
+import { WindowChrome, Sidebar } from './ui'
 import { PipelineView } from './views/Pipeline'
 import { IssuesView } from './views/Issues'
 import { ReviewView } from './views/Review'
-import { ActivityView, AgentsView, SettingsView, SkillsView } from './views/Misc'
+import { ActivityView, AgentsView, GlobalSettingsView, SettingsView, SkillsView } from './views/Misc'
 import { ProjectsView } from './views/Projects'
-import { useProjects, useIssues, useAgentStore, isElectron } from '../hooks/useIpc'
+import { useProjects, useIssues, useAgentStore, useAllSkillsStatus, isElectron } from '../hooks/useIpc'
 import { useStageChangedEvents } from '../hooks/useLiveEvents'
 import type { SimAgent, ActivityEvent } from '../hooks/useSimulation'
-
-// ── Demo project used when no real projects are configured ────────
-const DEMO_AGENTS: SimAgent[] = [
-  { id: 'scheduler', name: 'Maestro', role: 'Scheduler', avatar: 'M', color: 'oklch(72% 0.13 230)', busy: false },
-  { id: 'dev-1', name: 'Hopper', short: 'Hopper', role: 'Developer', avatar: 'H', color: 'oklch(62% 0.16 265)', persona: 'Methodical. Writes tests first.', model: 'opencode', busy: false },
-  { id: 'rev-1', name: 'Lovelace', short: 'Lovelace', role: 'Reviewer', avatar: 'L', color: 'oklch(64% 0.14 25)', persona: 'Architecture-first.', model: 'opencode', busy: false },
-]
-
-const DEMO_PROJECT: ProjectInfo = {
-  id: 'demo',
-  name: 'Demo Project',
-  org: 'demo',
-  repo: 'demo/demo',
-  description: 'Demo mode — configure potts.toml with a real repo to connect',
-  language: 'TypeScript',
-  defaultBranch: 'main',
-  color: 'oklch(58% 0.18 268)',
-  glyph: 'D',
-  running: false,
-  openIssues: 0,
-  openPRs: 0,
-  ciStatus: 'unknown',
-  metrics: { mergedThisWeek: 0, avgCycleHours: 0, reviewIterations: 0 },
-}
 
 // ── Usable agents derived from project config ─────────────────────
 function buildAgentsForProject(project: ProjectInfo): SimAgent[] {
@@ -47,8 +23,7 @@ function buildAgentsForProject(project: ProjectInfo): SimAgent[] {
 export function App() {
   const { projects: realProjects, loading: projectsLoading, reload: reloadProjects } = useProjects()
 
-  const projects = realProjects.length > 0 ? realProjects : (isElectron ? [] : [DEMO_PROJECT])
-  const isDemoMode = projects.length === 0
+  const projects = realProjects
 
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null)
   const [view, setView] = useState('pipeline')
@@ -59,6 +34,10 @@ export function App() {
   // Optimistic running state — flips immediately on click, clears after server confirms
   const [optimisticRunning, setOptimisticRunning] = useState<boolean | null>(null)
   const [isTogglingRun, setIsTogglingRun] = useState(false)
+
+  const pushActivity = useCallback((evt: Omit<ActivityEvent, 't' | '_ts'>) => {
+    setActivityFeed((prev) => [{ ...evt, t: 'just now', _ts: Date.now() }, ...prev].slice(0, 300))
+  }, [])
 
   // When projects list updates from backend, clear optimistic state to reflect real state
   useEffect(() => {
@@ -93,7 +72,7 @@ export function App() {
     }
   }, [projects, activeProjectId])
 
-  const activeProject = projects.find((p) => p.id === activeProjectId) || projects[0] || DEMO_PROJECT
+  const activeProject = projects.find((p) => p.id === activeProjectId) || projects[0]
 
   // Issues for active project
   const { issues, loading: issuesLoading, error: issuesError, reload: reloadIssues, addIssue, removeIssue, updateIssueStage } = useIssues(activeProjectId)
@@ -101,16 +80,12 @@ export function App() {
   const {
     agents: storedAgents,
     loading: agentsLoading,
-    reload: reloadStoredAgents,
     create: createAgent,
     update: updateAgent,
     remove: removeAgent,
   } = useAgentStore(activeProjectId)
-
-  useEffect(() => {
-    if (view !== 'agents') return
-    reloadStoredAgents()
-  }, [view, reloadStoredAgents])
+  const { rows: skillRows } = useAllSkillsStatus()
+  const skillsCount = useMemo(() => new Set(skillRows.map((row) => row.skillName)).size, [skillRows])
 
   // All issues indexed by project for Projects view
   const [issuesByProject, setIssuesByProject] = useState<Record<string, IssueUI[]>>({})
@@ -125,13 +100,64 @@ export function App() {
     updateIssueStage(event.issueNumber, event.to)
   }, [updateIssueStage]))
 
+  useEffect(() => {
+    if (!isElectron || !activeProjectId) return
+
+    const unsubTick = window.potts.onTick((event) => {
+      if (event.projectId !== activeProjectId) return
+      const tick = event as unknown as {
+        type?: string
+        issueNumber?: number
+        summary?: string
+        status?: 'ok' | 'error'
+        error?: string
+      }
+      if (tick.type === 'agent-output') return
+
+      const issue = typeof tick.issueNumber === 'number' ? tick.issueNumber : undefined
+      if (tick.status === 'error') {
+        pushActivity({
+          kind: 'review',
+          actor: 'coordinator',
+          issue,
+          text: tick.error ? `pipeline error: ${tick.error}` : 'pipeline error',
+        })
+        return
+      }
+
+      if (tick.summary) {
+        pushActivity({
+          kind: 'commit',
+          actor: 'coordinator',
+          issue,
+          text: tick.summary,
+        })
+      }
+    })
+
+    const unsubStage = window.potts.onStageChanged((event) => {
+      if (event.projectId !== activeProjectId) return
+      pushActivity({
+        kind: event.to === 'done' ? 'merge' : event.to === 'review' ? 'review' : 'commit',
+        actor: 'coordinator',
+        issue: event.issueNumber,
+        text: `moved ${event.from} → ${event.to}`,
+      })
+    })
+
+    return () => {
+      unsubTick()
+      unsubStage()
+    }
+  }, [activeProjectId, pushActivity])
+
   const handleSyncProject = useCallback(async (projectId: string) => {
     if (!isElectron) return
     const data = await window.potts.getIssues(projectId).catch(() => null)
     if (data) setIssuesByProject((prev) => ({ ...prev, [projectId]: data }))
   }, [])
 
-  const running = optimisticRunning ?? (activeProject?.running ?? false)
+  const running = optimisticRunning ?? Boolean(activeProject?.running)
   const reviewCandidates = issues.filter((i) =>
     i.status !== 'merged' && (i.status === 'review' || i.status === 'in-review' || i.pr != null)
   )
@@ -168,10 +194,7 @@ export function App() {
     }
   }, [activeProjectId, reloadProjects, running, isTogglingRun])
 
-  const agents = useMemo(() => {
-    if (!activeProject || activeProject.id === 'demo') return DEMO_AGENTS
-    return buildAgentsForProject(activeProject)
-  }, [activeProject])
+  const agents = useMemo(() => (activeProject ? buildAgentsForProject(activeProject) : []), [activeProject])
 
   const onOpenIssue = (issue: IssueUI) => { setSelectedIssue(issue.number); setView('issues') }
   const onOpenReview = (issue: IssueUI) => { setReviewIssue(issue); setView('review') }
@@ -200,8 +223,8 @@ export function App() {
         <Sidebar
           view={view}
           setView={setView}
-          projects={projects.length > 0 ? projects : [DEMO_PROJECT]}
-          activeProjectId={activeProjectId ?? DEMO_PROJECT.id}
+          projects={projects}
+          activeProjectId={activeProjectId ?? ''}
           setActiveProjectId={handleSetActiveProject}
           runState={{ running, speed: 1, toggling: isTogglingRun }}
           onToggleRun={handleToggleRun}
@@ -209,6 +232,7 @@ export function App() {
           itemCounts={{
             issues: issues.length,
             review: reviewCandidates.length,
+            skills: skillsCount,
             agents: storedAgents.length,
           }}
         />
@@ -220,8 +244,8 @@ export function App() {
           )}
           {view === 'projects' && (
             <ProjectsView
-              projects={projects.length > 0 ? projects : [DEMO_PROJECT]}
-              activeProjectId={activeProjectId ?? DEMO_PROJECT.id}
+              projects={projects}
+              activeProjectId={activeProjectId ?? ''}
               onSelectProject={(id) => { handleSetActiveProject(id); setView('pipeline') }}
               issuesByProject={issuesByProject}
               onSyncProject={handleSyncProject}
@@ -240,7 +264,8 @@ export function App() {
               }}
             />
           )}
-          {view === 'pipeline' && (
+
+          {view === 'pipeline' && activeProject && (
             <PipelineView
               project={activeProject}
               issues={issues}
@@ -251,7 +276,7 @@ export function App() {
               onOpenReview={onOpenReview}
             />
           )}
-          {view === 'issues' && (
+          {view === 'issues' && activeProject && (
             <IssuesView
               project={activeProject}
               issues={issues}
@@ -267,7 +292,7 @@ export function App() {
               onGoToSkills={() => setView('skills')}
             />
           )}
-          {view === 'review' && (
+          {view === 'review' && activeProject && (
             <ReviewView
               project={activeProject}
               issue={reviewIssue || reviewCandidates.find((i) => i.status === 'in-review' || i.status === 'review')}
@@ -278,7 +303,7 @@ export function App() {
           {view === 'activity' && (
             <ActivityView activity={activityFeed} agents={agents} />
           )}
-          {view === 'agents' && (
+          {view === 'agents' && activeProject && (
             <AgentsView
               agents={agents}
               issues={issues}
@@ -292,20 +317,11 @@ export function App() {
           {view === 'skills' && (
             <SkillsView />
           )}
-          {view === 'settings' && (
-            <SettingsView project={activeProject} />
+          {view === 'settings' && !activeProject && (
+            <GlobalSettingsView />
           )}
-
-          {isDemoMode && (
-            <div style={{
-              position: 'absolute', bottom: 24, left: '50%', transform: 'translateX(-50%)',
-              background: 'var(--text-1)', color: 'white', borderRadius: 999,
-              padding: '8px 20px', fontSize: 12.5, display: 'flex', gap: 10, alignItems: 'center',
-              boxShadow: 'var(--shadow-lg)', pointerEvents: 'none',
-            }}>
-              <Icon name="sparkle" size={14} />
-              <span>Demo mode — configure <code style={{ opacity: 0.8 }}>potts.toml</code> with GITHUB_TOKEN to connect a real repo</span>
-            </div>
+          {view === 'settings' && activeProject && (
+            <SettingsView project={activeProject} />
           )}
         </main>
       </div>

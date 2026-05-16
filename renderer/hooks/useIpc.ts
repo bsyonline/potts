@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import type {
-  ProjectInfo, IssueUI, TaskRecord, DiffData, ProjectSettings,
+  ProjectInfo, IssueUI, TaskRecord, DiffData, ProjectSettings, GlobalSettings,
   AgentsConfig, AgentRoleConfig, AgentRole, AddProjectInput,
-  AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, IssueAgentOverrideUI, PipelineSkillStatus, InstallPipelineSkillInput, InstallPipelineSkillResult, AgentOutputEvent,
+  AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, IssueAgentOverrideUI, PipelineSkillStatus, InstallPipelineSkillInput, InstallPipelineSkillResult, AgentOutputEvent, SkillStatus, InstallSkillInput,
   StageChangedEvent, CreateIssueInput, CreateIssueResult
 } from '../../electron/ipc/ipc-types'
 
@@ -16,6 +16,8 @@ declare global {
       getDiff: (projectId: string, prNumber: number) => Promise<DiffData | null>
       getSettings: (projectId: string) => Promise<ProjectSettings | null>
       updateSettings: (projectId: string, patch: Partial<ProjectSettings>) => Promise<{ ok: boolean; error?: string }>
+      getGlobalSettings: () => Promise<GlobalSettings>
+      updateGlobalSettings: (patch: Partial<GlobalSettings>) => Promise<{ ok: boolean; error?: string }>
       /** @deprecated */
       getAgents: () => Promise<AgentsConfig | null>
       /** @deprecated */
@@ -33,7 +35,10 @@ declare global {
       setAgentStageDefaultSkill: (projectId: string, agentId: number, stage: string, skillPath: string) => Promise<{ ok: boolean }>
       deleteAgentStageDefaultSkill: (projectId: string, agentId: number, stage: string) => Promise<boolean>
       getPipelineSkillsStatus: () => Promise<PipelineSkillStatus[]>
+      getAllSkillsStatus: () => Promise<SkillStatus[]>
       installPipelineSkill: (input: InstallPipelineSkillInput) => Promise<InstallPipelineSkillResult>
+      installSkill: (input: InstallSkillInput) => Promise<InstallPipelineSkillResult>
+      getSkillBody: (skillName: string) => Promise<string>
       startProject: (projectId: string) => Promise<{ running: boolean }>
       stopProject: (projectId: string) => Promise<{ running: boolean }>
       abortAgent: (projectId: string, issueNumber: number) => Promise<{ ok: boolean }>
@@ -213,6 +218,27 @@ export function useSettings(projectId: string | null) {
   return { settings, update, reload: load }
 }
 
+export function useGlobalSettings() {
+  const [settings, setSettings] = useState<GlobalSettings | null>(null)
+
+  const load = useCallback(async () => {
+    if (!isElectron) return
+    const data = await window.potts.getGlobalSettings().catch(() => null)
+    if (data) setSettings(data)
+  }, [])
+
+  useEffect(() => { load() }, [load])
+
+  const update = useCallback(async (patch: Partial<GlobalSettings>) => {
+    if (!isElectron) return { ok: false }
+    const result = await window.potts.updateGlobalSettings(patch)
+    if (result.ok) load()
+    return result
+  }, [load])
+
+  return { settings, update }
+}
+
 export function useAgents() {
   const [agents, setAgents] = useState<AgentsConfig | null>(null)
   const [saving, setSaving] = useState(false)
@@ -384,6 +410,55 @@ export function usePipelineSkillsStatus() {
   }, [load])
 
   return { rows, loading, reload: load, install }
+}
+
+export function useAllSkillsStatus() {
+  const [rows, setRows] = useState<SkillStatus[]>([])
+  const [loading, setLoading] = useState(false)
+
+  const load = useCallback(async () => {
+    if (!isElectron) return
+    setLoading(true)
+    try {
+      const data = await window.potts.getAllSkillsStatus().catch(() => [])
+      setRows(data)
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { load() }, [load])
+
+  const install = useCallback(async (input: InstallSkillInput) => {
+    if (!isElectron) return { ok: false, error: 'Not running in Electron' }
+    const result = await window.potts.installSkill(input)
+    await load()
+    return result
+  }, [load])
+
+  return { rows, loading, reload: load, install }
+}
+
+export function useSkillBody(skillName: string | null) {
+  const [body, setBody] = useState('')
+  const [loading, setLoading] = useState(false)
+
+  const load = useCallback(async () => {
+    if (!isElectron || !skillName) {
+      setBody('')
+      return
+    }
+    setLoading(true)
+    try {
+      const data = await window.potts.getSkillBody(skillName).catch(() => '')
+      setBody(data)
+    } finally {
+      setLoading(false)
+    }
+  }, [skillName])
+
+  useEffect(() => { load() }, [load])
+  return { body, loading, reload: load }
 }
 
 const AGENT_ABORT_SENTINEL = '[potts:agent-aborted]'

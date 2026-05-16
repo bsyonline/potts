@@ -61,6 +61,8 @@ ensure_required_labels() {
   ensure_label "priority:high" "e11d48" "High priority work item"
   ensure_label "priority:medium" "fbca04" "Medium priority work item"
   ensure_label "priority:low" "0e8a16" "Low priority work item"
+  ensure_label "test:smoke" "bfd4f2" "Smoke pipeline test case"
+  ensure_label "test:stress" "f9d0c4" "Stress pipeline test case"
 }
 
 reset_issue_stage_sessions() {
@@ -81,7 +83,7 @@ reset_issue_stage_sessions() {
 }
 
 create_seed_issues() {
-  echo "3.1 Creating default seed issues with pipeline:todo..."
+  echo "3.1 Creating default seed issues (smoke + stress) with pipeline:todo..."
   local created_count=0
 
   create_seed_issue() {
@@ -106,20 +108,50 @@ create_seed_issues() {
 
   create_seed_issue \
     "Add health check route" \
-    "enhancement,priority:high" \
+    "enhancement,priority:high,test:smoke" \
     $'## Goal\nAdd a /health endpoint for simple uptime checks.\n\n## Acceptance Criteria\n- endpoint exists\n- returns HTTP 200\n- includes one basic automated test'
 
   create_seed_issue \
     "Document local development startup" \
-    "documentation,priority:low" \
+    "documentation,priority:low,test:smoke" \
     $'## Goal\nDocument how to run the app locally.\n\n## Acceptance Criteria\n- README contains startup steps\n- includes test command\n- includes expected response examples'
 
   create_seed_issue \
     "Add request logging for incoming paths" \
-    "enhancement,priority:high" \
+    "enhancement,priority:high,test:smoke" \
     $'## Goal\nLog each incoming request path to stdout for easier debugging.\n\n## Acceptance Criteria\n- logs include request path\n- existing behavior remains unchanged\n- includes one basic automated test'
 
-  echo "  ✓ Seeded $created_count default issues"
+  create_seed_issue \
+    "Health check: ready/live split with metadata contract" \
+    "enhancement,priority:high,test:stress" \
+    $'## Goal\nExtend health endpoints with strict contract and readiness split.\n\n## Requirements\n- Add `/live` and `/ready` endpoints.\n- `/live` returns process liveness only.\n- `/ready` validates service dependencies (use current repo capabilities; no fake external calls).\n- Response JSON must include: `status`, `uptime_seconds`, `version`, `build`.\n\n## Acceptance Criteria\n- Contract tests cover required fields and types.\n- Time-dependent assertions are stable (no flaky tests).\n- Existing `/health` callers remain compatible or migration path is documented.\n\n## Review Focus\n- Backward compatibility\n- Edge cases around dependency failure mode\n- Deterministic test behavior'
+
+  create_seed_issue \
+    "Request tracing: x-request-id propagation and log correlation" \
+    "enhancement,priority:high,test:stress" \
+    $'## Goal\nImplement end-to-end request correlation with request IDs.\n\n## Requirements\n- Accept upstream `X-Request-ID` if valid; otherwise generate one.\n- Include request id in response header and structured logs.\n- Ensure all request logs in one flow carry the same id.\n\n## Acceptance Criteria\n- Concurrency test ensures request ids do not leak across requests.\n- Case-insensitive header handling is covered.\n- Existing behavior remains unchanged aside from added header/log fields.\n\n## Review Focus\n- Concurrency safety\n- Header normalization\n- Log/response consistency'
+
+  create_seed_issue \
+    "Unified error envelope with safe redaction" \
+    "enhancement,priority:medium,test:stress" \
+    $'## Goal\nNormalize API error responses without leaking internals.\n\n## Requirements\n- Standardize error payload: `code`, `message`, `request_id`.\n- Map common failure classes to stable status codes.\n- Keep detailed stack traces in server logs only.\n\n## Acceptance Criteria\n- Regression tests verify no internal paths/stack traces appear in client payloads.\n- Negative-path tests cover at least 3 distinct error classes.\n- Error format is consistent across endpoints.\n\n## Review Focus\n- Security redaction\n- Status-code correctness\n- Backward compatibility risk'
+
+  create_seed_issue \
+    "Config reload with validation and safe rollback" \
+    "enhancement,priority:medium,test:stress" \
+    $'## Goal\nSupport runtime config reload with strict validation.\n\n## Requirements\n- Add reload mechanism for runtime config.\n- Validate new config atomically; reject invalid configs without partial apply.\n- Preserve last known-good config on validation failure.\n\n## Acceptance Criteria\n- Tests cover valid reload, invalid reload, and concurrent read during reload.\n- Validation errors are actionable and stable.\n- No service interruption during failed reload.\n\n## Review Focus\n- Atomicity and race conditions\n- Rollback guarantees\n- Operator observability'
+
+  create_seed_issue \
+    "Idempotent create endpoint under concurrent retries" \
+    "enhancement,priority:high,test:stress" \
+    $'## Goal\nMake create operation idempotent for retry-safe clients.\n\n## Requirements\n- Support idempotency key for create requests.\n- Same key + same payload returns same resource result.\n- Detect same key + different payload and return deterministic conflict behavior.\n\n## Acceptance Criteria\n- Concurrency tests prove no duplicate records under parallel retries.\n- Conflict behavior is documented and tested.\n- Non-idempotent paths are unchanged.\n\n## Review Focus\n- Race condition handling\n- Data consistency\n- Conflict semantics'
+
+  create_seed_issue \
+    "List API: filter + sort + pagination stability contract" \
+    "enhancement,priority:medium,test:stress" \
+    $'## Goal\nHarden list endpoint behavior under combined query options.\n\n## Requirements\n- Support multi-condition filter + sort + pagination together.\n- Return stable `total` and deterministic ordering.\n- Handle invalid query parameters with clear errors.\n\n## Acceptance Criteria\n- Tests cover boundary pages, empty results, invalid params, and tie-break ordering.\n- `total` reflects filtered dataset, not raw dataset.\n- No off-by-one errors in paging.\n\n## Review Focus\n- Deterministic ordering\n- Correct total semantics\n- Boundary-condition correctness'
+
+  echo "  ✓ Seeded $created_count default issues (smoke + stress)"
 }
 
 echo ""
@@ -212,99 +244,34 @@ reset_issue_stage_sessions
 
 ensure_required_labels
 
-# ── 1. Snapshot existing issues ──────────────────────────────
-echo "1. Snapshotting existing issues..."
-
-SNAPSHOT=$(gh issue list --repo "$REPO" --state all --json id,number,title,body,labels --limit 200)
-SNAPSHOT_LINES=$(printf '%s' "$SNAPSHOT" | python3 -c '
-import base64, json, sys
-issues = json.load(sys.stdin)
-issues.sort(key=lambda x: x["number"])
-for i in issues:
-    labels = [l["name"] for l in i.get("labels", []) if not l["name"].startswith("pipeline:")]
-    title_b64 = base64.b64encode((i.get("title") or "").encode()).decode()
-    body_b64 = base64.b64encode((i.get("body") or "").encode()).decode()
-    labels_b64 = base64.b64encode(",".join(labels).encode()).decode()
-    print("{}\t{}\t{}\t{}\t{}".format(i["id"], i["number"], title_b64, body_b64, labels_b64))
+# ── 1. Delete existing issues ────────────────────────────────
+echo "1. Deleting existing issues..."
+EXISTING=$(gh issue list --repo "$REPO" --state all --json id,number --limit 200)
+EXISTING_LINES=$(printf '%s' "$EXISTING" | python3 -c '
+import json, sys
+for i in json.load(sys.stdin):
+    print("{}\t{}".format(i.get("id", ""), i.get("number", "")))
 ')
 
-if [[ -z "$SNAPSHOT_LINES" ]]; then
-  echo "  No existing issues found. Seeding default issues instead."
-  create_seed_issues
-  echo ""
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  if $DRY_RUN; then
-    echo "  DRY RUN complete — no changes were made"
-  else
-    echo "  ✓ Seed issue creation complete!"
-  fi
-  echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-  exit 0
+if [[ -n "$EXISTING_LINES" ]]; then
+  while IFS=$'\t' read -r issue_id issue_num; do
+    [[ -z "$issue_id" ]] && continue
+    if $DRY_RUN; then
+      echo "  [dry-run] delete issue #$issue_num ($issue_id)"
+    else
+      gh api graphql \
+        -f query='mutation($id:ID!){deleteIssue(input:{issueId:$id}){clientMutationId}}' \
+        -f id="$issue_id" >/dev/null
+      echo "  ✓ Deleted issue #$issue_num"
+    fi
+  done <<< "$EXISTING_LINES"
+else
+  echo "  No existing issues found."
 fi
 
-ISSUE_COUNT=$(printf '%s\n' "$SNAPSHOT_LINES" | wc -l | tr -d ' ')
-echo "  Found $ISSUE_COUNT issues"
-
-# ── 2. Delete existing issues ────────────────────────────────
-echo "2. Deleting existing issues..."
-while IFS=$'\t' read -r issue_id issue_num _title_b64 _body_b64 _labels_b64; do
-  [[ -z "$issue_id" ]] && continue
-  if $DRY_RUN; then
-    echo "  [dry-run] delete issue #$issue_num ($issue_id)"
-  else
-    gh api graphql \
-      -f query='mutation($id:ID!){deleteIssue(input:{issueId:$id}){clientMutationId}}' \
-      -f id="$issue_id" >/dev/null
-    echo "  ✓ Deleted issue #$issue_num"
-  fi
-done <<< "$SNAPSHOT_LINES"
-
-# ── 3. Recreate fresh issues ─────────────────────────────────
-echo "3. Recreating issues with pipeline:todo..."
-RECREATED_COUNT=0
-while IFS=$'\t' read -r _issue_id old_num title_b64 body_b64 labels_b64; do
-  [[ -z "$title_b64" ]] && continue
-
-  title=$(printf '%s' "$title_b64" | python3 -c 'import base64,sys; print(base64.b64decode(sys.stdin.read()).decode())')
-  body=$(printf '%s' "$body_b64" | python3 -c 'import base64,sys; print(base64.b64decode(sys.stdin.read()).decode())')
-  labels_csv=$(printf '%s' "$labels_b64" | python3 -c 'import base64,sys; print(base64.b64decode(sys.stdin.read()).decode())')
-
-  # origin/main already contains this feature; recreating this issue causes
-  # deterministic no-op DEV_COMPLETE and immediate merge.
-  title_lc=$(printf '%s' "$title" | tr '[:upper:]' '[:lower:]')
-  if [[ "$title_lc" == *"add hello endpoint mvp smoke test"* ]]; then
-    echo "  ↷ Skipping old #$old_num: $title (already satisfied on main)"
-    continue
-  fi
-
-  # Override priorities for specific issues regardless of snapshot labels.
-  title_lc=$(printf '%s' "$title" | tr '[:upper:]' '[:lower:]')
-  if [[ "$title_lc" == *"add health check route"* ]] || [[ "$title_lc" == *"add request logging for incoming paths"* ]]; then
-    labels_csv=$(printf '%s' "$labels_csv" | sed 's/priority:[a-z]*/priority:high/g')
-    if [[ "$labels_csv" != *"priority:high"* ]]; then
-      labels_csv="${labels_csv:+$labels_csv,}priority:high"
-    fi
-  fi
-
-  echo "  Recreating issue from old #$old_num: $title"
-  if $DRY_RUN; then
-    echo "  [dry-run] gh issue create --repo $REPO --title \"$title\" --body <body> --label pipeline:todo"
-    [[ -n "$labels_csv" ]] && echo "  [dry-run] gh issue edit <new-number> --repo $REPO --add-label \"$labels_csv\""
-  else
-    new_url=$(gh issue create --repo "$REPO" --title "$title" --body "$body" --label "pipeline:todo")
-    new_num="${new_url##*/}"
-    if [[ -n "$labels_csv" ]]; then
-      gh issue edit "$new_num" --repo "$REPO" --add-label "$labels_csv"
-    fi
-    echo "  ✓ Created issue #$new_num (from old #$old_num)"
-  fi
-  RECREATED_COUNT=$((RECREATED_COUNT + 1))
-done <<< "$SNAPSHOT_LINES"
-
-if [[ "$RECREATED_COUNT" -eq 0 ]]; then
-  echo "  No issues were recreated (all filtered). Seeding defaults."
-  create_seed_issues
-fi
+# ── 2. Create canonical seed set ─────────────────────────────
+echo "2. Creating canonical seed issue set..."
+create_seed_issues
 
 # ── Done ──────────────────────────────────────────────────────
 echo ""

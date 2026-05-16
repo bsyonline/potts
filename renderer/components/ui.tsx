@@ -145,7 +145,7 @@ export const Sidebar = ({ view, setView, projects, activeProjectId, setActivePro
   runState: { running: boolean; speed: number; toggling: boolean }
   onToggleRun: () => void
   sidebarLayout: string
-  itemCounts?: Partial<Record<'issues' | 'review' | 'agents', number>>
+  itemCounts?: Partial<Record<'issues' | 'review' | 'skills' | 'agents', number>>
 }) => {
   const items = [
     { id: 'projects',  label: 'Projects',  icon: 'agents',    count: projects.length },
@@ -153,7 +153,7 @@ export const Sidebar = ({ view, setView, projects, activeProjectId, setActivePro
     { id: 'issues',    label: 'Issues',    icon: 'issue',      count: itemCounts?.issues },
     { id: 'review',    label: 'PR Review', icon: 'pr',         count: itemCounts?.review },
     { id: 'activity',  label: 'Activity',  icon: 'activity' },
-    { id: 'skills',    label: 'Skills',    icon: 'sparkle' },
+    { id: 'skills',    label: 'Skills',    icon: 'sparkle',    count: itemCounts?.skills },
     { id: 'agents',    label: 'Agents',    icon: 'agents',     count: itemCounts?.agents },
     { id: 'settings',  label: 'Settings',  icon: 'settings' },
   ]
