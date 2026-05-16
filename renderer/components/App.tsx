@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react'
-import type { IssueUI, ProjectInfo } from '../../electron/ipc/ipc-types'
+import type { IssueUI, ProjectInfo, AgentDefinitionUI } from '../../electron/ipc/ipc-types'
 import { WindowChrome, Sidebar } from './ui'
 import { PipelineView } from './views/Pipeline'
 import { IssuesView } from './views/Issues'
@@ -10,13 +10,29 @@ import { useProjects, useIssues, useAgentStore, useAllSkillsStatus, isElectron }
 import { useStageChangedEvents } from '../hooks/useLiveEvents'
 import type { SimAgent, ActivityEvent } from '../hooks/useSimulation'
 
+function formatClock(ts: number): string {
+  const d = new Date(ts)
+  const pad2 = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+}
+
+function actorForStage(
+  stage: string | undefined,
+): ActivityEvent['actor'] {
+  if (stage === 'dev' || stage === 'fix') return 'dev'
+  if (stage === 'review') return 'review'
+  return 'coordinator'
+}
+
 // ── Usable agents derived from project config ─────────────────────
-function buildAgentsForProject(project: ProjectInfo): SimAgent[] {
+function buildAgentsForProject(project: ProjectInfo, storedAgents: AgentDefinitionUI[]): SimAgent[] {
+  const devAgent = storedAgents.find((a) => a.role === 'developer')
+  const reviewAgent = storedAgents.find((a) => a.role === 'reviewer')
   // For real projects, we show synthetic agents representing the coordinator roles
   return [
     { id: 'coordinator', name: 'Potts Coordinator', short: 'Coordinator', role: 'Scheduler', avatar: 'P', color: project.color, persona: 'Runs the pipeline loop', busy: project.running },
-    { id: 'dev', name: 'Dev Agent', short: 'Dev', role: 'Developer', avatar: 'D', color: 'oklch(62% 0.16 265)', persona: 'Implements issues', busy: false },
-    { id: 'review', name: 'Review Agent', short: 'Rev', role: 'Reviewer', avatar: 'R', color: 'oklch(64% 0.14 25)', persona: 'Reviews PRs', busy: false },
+    { id: 'dev', name: devAgent?.name ?? 'Dev Agent', short: devAgent?.name ?? 'Dev', role: 'Developer', avatar: (devAgent?.name?.[0] ?? 'D').toUpperCase(), color: 'oklch(62% 0.16 265)', persona: 'Implements issues', busy: false },
+    { id: 'review', name: reviewAgent?.name ?? 'Review Agent', short: reviewAgent?.name ?? 'Rev', role: 'Reviewer', avatar: (reviewAgent?.name?.[0] ?? 'R').toUpperCase(), color: 'oklch(64% 0.14 25)', persona: 'Reviews PRs', busy: false },
   ]
 }
 
@@ -35,8 +51,10 @@ export function App() {
   const [optimisticRunning, setOptimisticRunning] = useState<boolean | null>(null)
   const [isTogglingRun, setIsTogglingRun] = useState(false)
 
-  const pushActivity = useCallback((evt: Omit<ActivityEvent, 't' | '_ts'>) => {
-    setActivityFeed((prev) => [{ ...evt, t: 'just now', _ts: Date.now() }, ...prev].slice(0, 300))
+  const pushActivity = useCallback((evt: Omit<ActivityEvent, 't' | '_ts'> & { ts?: number }) => {
+    const ts = evt.ts ?? Date.now()
+    const { ts: _tsIgnore, ...rest } = evt
+    setActivityFeed((prev) => [{ ...rest, t: formatClock(ts), _ts: ts }, ...prev].slice(0, 300))
   }, [])
 
   // When projects list updates from backend, clear optimistic state to reflect real state
@@ -102,15 +120,40 @@ export function App() {
 
   useEffect(() => {
     if (!isElectron || !activeProjectId) return
+    window.potts.getActivity(activeProjectId)
+      .then((rows) => {
+        const mapped: ActivityEvent[] = rows.map((row) => {
+          const ms = Date.parse(row.ts)
+          const ts = Number.isFinite(ms) ? ms : Date.now()
+          return {
+            t: formatClock(ts),
+            kind: row.kind,
+            actor: row.actor,
+            issue: row.issueNumber ?? undefined,
+            text: row.text,
+            _ts: ts,
+          }
+        })
+        setActivityFeed(mapped)
+      })
+      .catch(() => setActivityFeed([]))
+  }, [activeProjectId])
+
+  useEffect(() => {
+    if (!isElectron || !activeProjectId) return
 
     const unsubTick = window.potts.onTick((event) => {
       if (event.projectId !== activeProjectId) return
       const tick = event as unknown as {
         type?: string
         issueNumber?: number
+        from?: string
+        to?: string
         summary?: string
+        stage?: string
         status?: 'ok' | 'error'
         error?: string
+        ts?: number
       }
       if (tick.type === 'agent-output') return
 
@@ -121,16 +164,22 @@ export function App() {
           actor: 'coordinator',
           issue,
           text: tick.error ? `pipeline error: ${tick.error}` : 'pipeline error',
+          ts: tick.ts,
         })
         return
       }
 
       if (tick.summary) {
+        const normalizedSummary = tick.summary.replace(/^Coordinator\s*/i, '')
+        const summaryActor = tick.type === 'stage-changed'
+          ? actorForStage(tick.from)
+          : actorForStage(tick.stage)
         pushActivity({
           kind: 'commit',
-          actor: 'coordinator',
+          actor: summaryActor,
           issue,
-          text: tick.summary,
+          text: normalizedSummary,
+          ts: tick.ts,
         })
       }
     })
@@ -142,6 +191,7 @@ export function App() {
         actor: 'coordinator',
         issue: event.issueNumber,
         text: `moved ${event.from} → ${event.to}`,
+        ts: event.ts,
       })
     })
 
@@ -194,7 +244,7 @@ export function App() {
     }
   }, [activeProjectId, reloadProjects, running, isTogglingRun])
 
-  const agents = useMemo(() => (activeProject ? buildAgentsForProject(activeProject) : []), [activeProject])
+  const agents = useMemo(() => (activeProject ? buildAgentsForProject(activeProject, storedAgents) : []), [activeProject, storedAgents])
 
   const onOpenIssue = (issue: IssueUI) => { setSelectedIssue(issue.number); setView('issues') }
   const onOpenReview = (issue: IssueUI) => { setReviewIssue(issue); setView('review') }

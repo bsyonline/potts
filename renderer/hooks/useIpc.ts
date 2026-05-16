@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import type {
   ProjectInfo, IssueUI, TaskRecord, DiffData, ProjectSettings, GlobalSettings,
+  ActivityRecord,
   AgentsConfig, AgentRoleConfig, AgentRole, AddProjectInput,
   AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, IssueAgentOverrideUI, PipelineSkillStatus, InstallPipelineSkillInput, InstallPipelineSkillResult, AgentOutputEvent, SkillStatus, InstallSkillInput,
   StageChangedEvent, CreateIssueInput, CreateIssueResult
@@ -13,6 +14,7 @@ declare global {
       getProjects: () => Promise<ProjectInfo[]>
       getIssues: (projectId: string) => Promise<IssueUI[]>
       getTasks: (projectId: string, issueNumber?: number) => Promise<TaskRecord[]>
+      getActivity: (projectId: string) => Promise<ActivityRecord[]>
       getDiff: (projectId: string, prNumber: number) => Promise<DiffData | null>
       getSettings: (projectId: string) => Promise<ProjectSettings | null>
       updateSettings: (projectId: string, patch: Partial<ProjectSettings>) => Promise<{ ok: boolean; error?: string }>

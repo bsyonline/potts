@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
 import type { CoordinatorManager } from '../../src/coordinator-manager.js'
 import { createGitHubClient } from '../../src/github/client.js'
-import type { IssueUI, TaskRecord, CreateIssueInput, CreateIssueResult } from './ipc-types.js'
+import type { IssueUI, TaskRecord, CreateIssueInput, CreateIssueResult, ActivityRecord } from './ipc-types.js'
 import { IPC } from './ipc-types.js'
 import { readPipelineStage } from '../../src/github/labels.js'
 
@@ -65,9 +65,21 @@ export function registerIssuesHandler(manager: CoordinatorManager): void {
       }).catch(() => null)
 
       const prByBranch = new Map<string, number>()
+      const prByIssueNumber = new Map<number, number>()
       if (allPrs) {
         for (const pr of allPrs) {
           prByBranch.set(pr.head.ref, pr.number)
+          const titleMatch = pr.title.match(/^Issue\s+#(\d+)\s*:/i)
+          if (titleMatch) {
+            const num = Number(titleMatch[1])
+            if (Number.isFinite(num)) prByIssueNumber.set(num, pr.number)
+          }
+          const body = pr.body ?? ''
+          const closeMatch = body.match(/\b(?:close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved)\s+#(\d+)\b/i)
+          if (closeMatch) {
+            const num = Number(closeMatch[1])
+            if (Number.isFinite(num)) prByIssueNumber.set(num, pr.number)
+          }
         }
       }
 
@@ -82,7 +94,7 @@ export function registerIssuesHandler(manager: CoordinatorManager): void {
         const uiStatus = (issue.state === 'closed' && !stage) ? 'merged' : toUiStatus(stage)
 
         const branch = branchName(issue.title, issue.number)
-        const pr = prByBranch.get(branch) ?? null
+        const pr = prByBranch.get(branch) ?? prByIssueNumber.get(issue.number) ?? null
 
         // Get latest task attempt from store
         const latestTask = taskStore?.getLatestTask(issue.number)
@@ -118,6 +130,15 @@ export function registerIssuesHandler(manager: CoordinatorManager): void {
       const taskStore = manager.getTaskStore(projectId)
       if (!taskStore) return []
       return taskStore.listTasks(issueNumber)
+    }
+  )
+
+  ipcMain.handle(
+    IPC.GET_ACTIVITY,
+    async (_, { projectId }: { projectId: string }): Promise<ActivityRecord[]> => {
+      const taskStore = manager.getTaskStore(projectId)
+      if (!taskStore) return []
+      return taskStore.listActivity(400)
     }
   )
 

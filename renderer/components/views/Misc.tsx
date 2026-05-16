@@ -33,9 +33,11 @@ export const ActivityView = ({ activity, agents }: { activity: ActivityEvent[]; 
               </div>
               <div className="activity-body">
                 <div className="activity-text">
-                  <Avatar agent={actor} size={18} />
-                  <strong>{actor.short || actor.name || actor.avatar}</strong>
-                  <span>{e.text}</span>
+                  <div className="activity-actor">
+                    <Avatar agent={actor} size={18} />
+                    <strong>{actor.short || actor.name || actor.avatar}</strong>
+                  </div>
+                  <span className="activity-message">{e.text}</span>
                 </div>
                 {e.issue && <Pill tone={toneFor(e.kind)}>#{e.issue}</Pill>}
               </div>

@@ -11,6 +11,7 @@ export const IPC = {
   GET_PROJECTS:      'potts:get-projects',
   GET_ISSUES:        'potts:get-issues',
   GET_TASKS:         'potts:get-tasks',
+  GET_ACTIVITY:      'potts:get-activity',
   GET_DIFF:          'potts:get-diff',
   GET_SETTINGS:         'potts:get-settings',
   UPDATE_SETTINGS:      'potts:update-settings',
@@ -146,6 +147,15 @@ export interface TaskRecord {
   errorSummary: string | null
   startedAt: string | null
   finishedAt: string | null
+}
+
+export interface ActivityRecord {
+  id: number
+  issueNumber: number | null
+  kind: string
+  actor: string
+  text: string
+  ts: string
 }
 
 export interface GlobalSettings {

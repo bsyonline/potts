@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from './ipc/ipc-types.js'
 import type {
   ProjectInfo, IssueUI, TaskRecord, DiffData, ProjectSettings, GlobalSettings,
+  ActivityRecord,
   AgentsConfig, AgentRoleConfig, AgentRole, TickEvent, AddProjectInput,
   AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, IssueAgentOverrideUI, PipelineSkillStatus, InstallPipelineSkillInput, InstallPipelineSkillResult,
   SkillStatus, InstallSkillInput,
@@ -19,6 +20,8 @@ contextBridge.exposeInMainWorld('potts', {
 
   getTasks: (projectId: string, issueNumber?: number): Promise<TaskRecord[]> =>
     ipcRenderer.invoke(IPC.GET_TASKS, { projectId, issueNumber }),
+  getActivity: (projectId: string): Promise<ActivityRecord[]> =>
+    ipcRenderer.invoke(IPC.GET_ACTIVITY, { projectId }),
 
   getDiff: (projectId: string, prNumber: number): Promise<DiffData | null> =>
     ipcRenderer.invoke(IPC.GET_DIFF, { projectId, prNumber }),
@@ -153,6 +156,7 @@ declare global {
       getProjects(): Promise<ProjectInfo[]>;
       getIssues(projectId: string): Promise<IssueUI[]>;
       getTasks(projectId: string, issueNumber?: number): Promise<TaskRecord[]>;
+      getActivity(projectId: string): Promise<ActivityRecord[]>;
       getDiff(projectId: string, prNumber: number): Promise<DiffData | null>;
       getSettings(projectId: string): Promise<ProjectSettings | null>;
       updateSettings(projectId: string, patch: Partial<ProjectSettings>): Promise<{ ok: boolean; error?: string }>;

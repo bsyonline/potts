@@ -32,7 +32,7 @@ export const ReviewView = ({ project, issue, issues, agents }: {
   agents: SimAgent[]
 }) => {
   const reviewIssues = useMemo(
-    () => issues.filter((i) => i.status !== 'merged' && (i.status === 'in-review' || i.status === 'review' || i.pr != null)),
+    () => issues.filter((i) => i.status !== 'merged' && i.pr != null),
     [issues],
   )
 
@@ -71,7 +71,7 @@ export const ReviewView = ({ project, issue, issues, agents }: {
   }, [project.id, targetIssue?.pr])
 
   if (!targetIssue) {
-    return <div className="view"><Empty title="No PR open" body="Run the workflow to open one." /></div>
+    return <div className="view"><Empty title="No PR available" body="No issue is currently linked to an open review PR." /></div>
   }
 
   const dev = agents.find((a) => a.id === targetIssue.assignee)

@@ -24,6 +24,15 @@ export interface TaskRecord {
   attempt: number;
 }
 
+export interface ActivityRecord {
+  id: number;
+  issueNumber: number | null;
+  kind: string;
+  actor: string;
+  text: string;
+  ts: string;
+}
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -67,11 +76,58 @@ export class TaskStore {
         finished_at TEXT
       );
       CREATE INDEX IF NOT EXISTS idx_tasks_project_issue_stage_role ON tasks(project_id, issue_number, stage, role, id DESC);
+      CREATE TABLE IF NOT EXISTS activity_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id TEXT NOT NULL DEFAULT '',
+        issue_number INTEGER,
+        kind TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        text TEXT NOT NULL,
+        ts TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_activity_events_project_id ON activity_events(project_id, id DESC);
     `);
     const cols = this.db.prepare("PRAGMA table_info(tasks)").all() as Array<{ name: string }>;
     if (!cols.some((c) => c.name === "project_id")) {
       this.db.exec(`ALTER TABLE tasks ADD COLUMN project_id TEXT NOT NULL DEFAULT '';`);
     }
+  }
+
+  appendActivity(input: { issueNumber?: number | null; kind: string; actor: string; text: string; ts?: string }): void {
+    const ts = input.ts ?? nowIso();
+    this.db.prepare(
+      `
+        INSERT INTO activity_events (project_id, issue_number, kind, actor, text, ts)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `
+    ).run(this.projectId, input.issueNumber ?? null, input.kind, input.actor, input.text, ts);
+  }
+
+  listActivity(limit = 300): ActivityRecord[] {
+    const rows = this.db.prepare(
+      `
+        SELECT id, issue_number, kind, actor, text, ts
+        FROM activity_events
+        WHERE project_id = ?
+        ORDER BY id DESC
+        LIMIT ?
+      `
+    ).all(this.projectId, limit) as Array<{
+      id: number;
+      issue_number: number | null;
+      kind: string;
+      actor: string;
+      text: string;
+      ts: string;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      issueNumber: r.issue_number,
+      kind: r.kind,
+      actor: r.actor,
+      text: r.text,
+      ts: r.ts,
+    }));
   }
 
   nextAttempt(issueNumber: number, stage: PipelineStage, role: AgentRole): number {

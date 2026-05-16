@@ -345,6 +345,38 @@ export class CoordinatorManager {
   }
 
   private emit(projectId: string, event: CoordinatorEvent): void {
+    const taskStore = this.entries.get(projectId)?.taskStore
+    if (taskStore) {
+      if (event.type === 'stage-changed') {
+        taskStore.appendActivity({
+          issueNumber: event.issueNumber,
+          kind: event.to === 'done' ? 'merge' : event.to === 'review' ? 'review' : 'commit',
+          actor: 'coordinator',
+          text: `moved ${event.from} → ${event.to}`,
+        })
+        if (event.summary) {
+          const actor = event.from === 'dev' || event.from === 'fix'
+            ? 'dev'
+            : event.from === 'review'
+              ? 'review'
+              : 'coordinator'
+          taskStore.appendActivity({
+            issueNumber: event.issueNumber,
+            kind: 'commit',
+            actor,
+            text: event.summary.replace(/^Coordinator\s*/i, ''),
+          })
+        }
+      } else if (event.type === 'error') {
+        taskStore.appendActivity({
+          issueNumber: event.issueNumber ?? null,
+          kind: 'review',
+          actor: 'coordinator',
+          text: `pipeline error: ${event.error}`,
+        })
+      }
+    }
+
     for (const cb of this.callbacks) {
       try { cb(projectId, event) } catch { /* ignore listener errors */ }
     }
