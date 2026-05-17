@@ -6,7 +6,9 @@ import type {
   AgentsConfig, AgentRoleConfig, AgentRole, TickEvent, AddProjectInput,
   AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, IssueAgentOverrideUI, PipelineSkillStatus, InstallPipelineSkillInput, InstallPipelineSkillResult,
   SkillStatus, InstallSkillInput,
-  CreateIssueInput, CreateIssueResult, AgentOutputEvent
+  CreateIssueInput, CreateIssueResult, AgentOutputEvent,
+  BrainstormSession, BrainstormMessage, BrainstormPlan, IssueDraft,
+  BrainstormChunkEvent
 } from './ipc/ipc-types.js'
 
 // Expose a typed `window.potts` API in the renderer (no nodeIntegration needed)
@@ -126,6 +128,25 @@ contextBridge.exposeInMainWorld('potts', {
   closeIssue: (projectId: string, nodeId: string): Promise<{ ok: boolean; error?: string }> =>
     ipcRenderer.invoke(IPC.CLOSE_ISSUE, { projectId, nodeId }),
 
+
+  getBrainstormSession: (projectId: string): Promise<{ session: BrainstormSession; messages: BrainstormMessage[]; latestPlan: BrainstormPlan | null }> =>
+    ipcRenderer.invoke(IPC.GET_BRAINSTORM_SESSION, projectId),
+
+  appendBrainstormMessage: (projectId: string, message: string): Promise<BrainstormMessage> =>
+    ipcRenderer.invoke(IPC.APPEND_BRAINSTORM_MESSAGE, projectId, message),
+
+  runBrainstormTurn: (projectId: string, sessionId: string): Promise<{ reply: string }> =>
+    ipcRenderer.invoke(IPC.RUN_BRAINSTORM_TURN, projectId, sessionId),
+
+  generatePlanFromBrainstorm: (projectId: string, sessionId: string): Promise<{ version: number; planMarkdown: string; draftCount: number }> =>
+    ipcRenderer.invoke(IPC.GENERATE_PLAN_FROM_BRAINSTORM, projectId, sessionId),
+
+  listIssueDrafts: (projectId: string, sessionId: string, planVersion: number): Promise<IssueDraft[]> =>
+    ipcRenderer.invoke(IPC.LIST_ISSUE_DRAFTS, projectId, sessionId, planVersion),
+
+  createIssuesFromDrafts: (projectId: string, drafts: Array<{ draftId: number; title: string; body: string; labels: string[] }>): Promise<Array<{ draftId: number; ok: boolean; issueNumber?: number; htmlUrl?: string; error?: string }>> =>
+    ipcRenderer.invoke(IPC.CREATE_ISSUES_FROM_DRAFTS, projectId, drafts),
+
   windowControl: (action: 'close' | 'minimize' | 'maximize'): void =>
     ipcRenderer.send(IPC.WINDOW_CONTROL, action),
 
@@ -146,6 +167,12 @@ contextBridge.exposeInMainWorld('potts', {
     const listener = (_: unknown, event: AgentOutputEvent) => cb(event)
     ipcRenderer.on(IPC.AGENT_OUTPUT, listener)
     return () => ipcRenderer.removeListener(IPC.AGENT_OUTPUT, listener)
+  },
+
+  onBrainstormChunk: (cb: (event: BrainstormChunkEvent) => void): (() => void) => {
+    const listener = (_: unknown, event: BrainstormChunkEvent) => cb(event)
+    ipcRenderer.on(IPC.BRAINSTORM_CHUNK, listener)
+    return () => ipcRenderer.removeListener(IPC.BRAINSTORM_CHUNK, listener)
   },
 }) as const
 
@@ -189,10 +216,17 @@ declare global {
       triggerManualStep(projectId: string, issueNumber: number, options?: { skillPath?: string }): Promise<void>;
       createIssue(projectId: string, input: CreateIssueInput): Promise<CreateIssueResult>;
       closeIssue(projectId: string, nodeId: string): Promise<{ ok: boolean; error?: string }>;
+      getBrainstormSession(projectId: string): Promise<{ session: BrainstormSession; messages: BrainstormMessage[]; latestPlan: BrainstormPlan | null }>;
+      appendBrainstormMessage(projectId: string, message: string): Promise<BrainstormMessage>;
+      runBrainstormTurn(projectId: string, sessionId: string): Promise<{ reply: string }>;
+      generatePlanFromBrainstorm(projectId: string, sessionId: string): Promise<{ version: number; planMarkdown: string; draftCount: number }>;
+      listIssueDrafts(projectId: string, sessionId: string, planVersion: number): Promise<IssueDraft[]>;
+      createIssuesFromDrafts(projectId: string, drafts: Array<{ draftId: number; title: string; body: string; labels: string[] }>): Promise<Array<{ draftId: number; ok: boolean; issueNumber?: number; htmlUrl?: string; error?: string }>>;
       windowControl(action: 'close' | 'minimize' | 'maximize'): void;
       onTick(cb: (event: TickEvent) => void): () => void;
       onStageChanged(cb: (event: TickEvent) => void): () => void;
       onAgentOutput(cb: (event: AgentOutputEvent) => void): () => void;
+      onBrainstormChunk(cb: (event: BrainstormChunkEvent) => void): () => void;
     };
   }
 }

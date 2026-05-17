@@ -6,6 +6,7 @@ import { IssuesView } from './views/Issues'
 import { ReviewView } from './views/Review'
 import { ActivityView, AgentsView, GlobalSettingsView, SettingsView, SkillsView } from './views/Misc'
 import { ProjectsView } from './views/Projects'
+import { BrainstormView } from './views/Brainstorm'
 import { useProjects, useIssues, useAgentStore, useAllSkillsStatus, isElectron } from '../hooks/useIpc'
 import { useStageChangedEvents } from '../hooks/useLiveEvents'
 import type { SimAgent, ActivityEvent } from '../hooks/useSimulation'
@@ -325,6 +326,9 @@ export function App() {
               onOpenIssue={onOpenIssue}
               onOpenReview={onOpenReview}
             />
+          )}
+          {view === 'brainstorm' && activeProject && (
+            <BrainstormView project={activeProject} />
           )}
           {view === 'issues' && activeProject && (
             <IssuesView

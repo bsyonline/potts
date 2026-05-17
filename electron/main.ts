@@ -14,8 +14,11 @@ import { registerIssuesHandler } from './ipc/issues.js'
 import { registerDiffHandler } from './ipc/diff.js'
 import { registerSettingsHandler } from './ipc/settings.js'
 import { registerAgentsHandler } from './ipc/agents.js'
+import { registerBrainstormHandler } from './ipc/brainstorm.js'
 import { registerEventForwarder } from './ipc/events.js'
 import { IPC } from './ipc/ipc-types.js'
+import { BrainstormStore } from '../src/storage/brainstorm-store.js'
+import { BrainstormService } from '../src/brainstorm-service.js'
 
 const isDev = !app.isPackaged
 
@@ -69,6 +72,8 @@ app.whenReady().then(() => {
 
   const projects = projectStore.listProjects(githubToken, skillsDir)
   manager = new CoordinatorManager(projects)
+  const brainstormStore = new BrainstormStore(resolve(process.cwd(), '.potts', 'potts.sqlite'))
+  const brainstormService = new BrainstormService(manager, brainstormStore)
 
   // Register all IPC handlers
   registerProjectsHandler(manager, projectStore, { githubToken, skillsDir })
@@ -76,6 +81,7 @@ app.whenReady().then(() => {
   registerDiffHandler(manager)
   registerSettingsHandler(manager)
   registerAgentsHandler(manager)
+  registerBrainstormHandler(brainstormService)
 
   if (mainWindow) {
     registerEventForwarder(mainWindow, manager)

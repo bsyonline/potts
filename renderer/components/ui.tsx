@@ -150,6 +150,7 @@ export const Sidebar = ({ view, setView, projects, activeProjectId, setActivePro
   const items = [
     { id: 'projects',  label: 'Projects',  icon: 'agents',    count: projects.length },
     { id: 'pipeline',  label: 'Pipeline',  icon: 'pipeline' },
+    { id: 'brainstorm', label: 'Brainstorm', icon: 'sparkle' },
     { id: 'activity',  label: 'Activity',  icon: 'activity' },
     { id: 'issues',    label: 'Issues',    icon: 'issue',      count: itemCounts?.issues },
     { id: 'review',    label: 'PR Review', icon: 'pr',         count: itemCounts?.review },

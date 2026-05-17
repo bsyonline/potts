@@ -258,6 +258,38 @@ code, .mono { font-family: var(--font-mono); font-size: 0.92em; }
 }
 .btn-primary:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
 
+/* Shared form fields */
+.field {
+  width: 100%;
+  height: 40px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-1);
+  color: var(--text-1);
+  border-radius: 8px;
+  padding: 0 12px;
+  font-size: 14px;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
+}
+
+.field::placeholder {
+  color: var(--text-4);
+}
+
+.field:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+  background: white;
+}
+
+.textarea {
+  min-height: 120px;
+  height: auto;
+  padding: 10px 12px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
 /* ── Search input ─────────────────────────────────────────────── */
 .search-input {
   display: flex; align-items: center; gap: 6px;
@@ -1380,6 +1412,283 @@ code, .mono { font-family: var(--font-mono); font-size: 0.92em; }
   box-shadow: var(--shadow-lg);
   animation: slide-up 150ms ease;
 }
+
+/* Brainstorm */
+.brainstorm-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.brainstorm-stepper {
+  display: flex;
+  gap: 8px;
+}
+
+.brainstorm-section {
+  border: 1px solid var(--line-1);
+  border-radius: 10px;
+  background: var(--surface-1);
+  padding: 12px;
+}
+
+.brainstorm-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 560px;
+  overflow: auto;
+  padding: 4px;
+}
+
+.brainstorm-msg {
+  max-width: 80%;
+  border-radius: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-1);
+}
+
+.brainstorm-msg.user {
+  margin-left: auto;
+  background: var(--accent-soft);
+  border-color: color-mix(in oklch, var(--accent) 35%, white);
+}
+
+.brainstorm-msg.agent {
+  margin-right: auto;
+  background: var(--surface-2);
+}
+
+.brainstorm-msg-role {
+  font-size: 11px;
+  color: var(--text-3);
+  margin-bottom: 4px;
+}
+
+.brainstorm-msg-body {
+  line-height: 1.5;
+}
+
+.brainstorm-input-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  align-items: flex-end;
+}
+
+.brainstorm-input-row .btn {
+  height: 44px;
+  flex-shrink: 0;
+}
+
+.brainstorm-input {
+  flex: 1;
+  resize: none;
+  height: auto;
+  min-height: 44px;
+  max-height: 180px;
+  padding: 10px 12px;
+  line-height: 1.45;
+  font-size: 14px;
+  font-family: inherit;
+  overflow-y: auto;
+  box-sizing: border-box;
+}
+
+/* Issue draft cards */
+.draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 2px 4px 2px 2px;
+}
+
+.draft-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface-1);
+  border: 1px solid var(--line-1);
+  border-radius: 10px;
+  padding: 14px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.draft-card:hover {
+  border-color: var(--line-2);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.draft-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.draft-card-index {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.draft-card-synced {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--accent, #4f7cff);
+  background: var(--accent-soft, #eef2ff);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.draft-card-pending {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-3);
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.draft-card-title {
+  height: 40px;
+  font-size: 15px;
+  font-weight: 600;
+  font-family: inherit;
+  padding: 0 12px;
+}
+
+.draft-card-body {
+  height: auto;
+  min-height: 90px;
+  max-height: 240px;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-family: inherit;
+  line-height: 1.55;
+  resize: vertical;
+  white-space: pre-wrap;
+}
+
+.draft-card-labels-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.draft-card-label-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 22px;
+  align-items: center;
+}
+
+.draft-card-labels-empty {
+  font-size: 11.5px;
+  color: var(--text-4, #999);
+  font-style: italic;
+}
+
+.draft-card-chip {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--line-1);
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+
+.draft-card-labels-input {
+  height: 32px;
+  font-size: 12px;
+  padding: 0 10px;
+  font-family: inherit;
+}
+
+.draft-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.draft-actions-result {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.brainstorm-plan {
+  border: 1px solid var(--line-1);
+  border-radius: 8px;
+  padding: 14px 18px;
+  margin-top: 8px;
+  max-height: 560px;
+  overflow: auto;
+  background: var(--surface-1);
+}
+
+/* Shared markdown renderer used by Brainstorm chat and Plan view. */
+.md { color: var(--text-1); font-size: 13.5px; line-height: 1.6; }
+.md > *:first-child { margin-top: 0; }
+.md > *:last-child { margin-bottom: 0; }
+.md p { margin: 0 0 8px; }
+.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 {
+  margin: 14px 0 6px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.md h1 { font-size: 18px; }
+.md h2 { font-size: 16px; }
+.md h3 { font-size: 14.5px; }
+.md h4, .md h5, .md h6 { font-size: 13.5px; }
+.md ul, .md ol { margin: 4px 0 10px; padding-left: 22px; }
+.md li { margin: 2px 0; }
+.md li > p { margin: 0; }
+.md a { color: var(--accent, #4f7cff); text-decoration: none; }
+.md a:hover { text-decoration: underline; }
+.md code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: var(--surface-2);
+  border: 1px solid var(--line-1);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.md pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-1);
+  border-radius: 6px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  overflow-x: auto;
+  line-height: 1.5;
+}
+.md pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+}
+.md hr { border: 0; border-top: 1px solid var(--line-1); margin: 12px 0; }
+.md strong { font-weight: 600; }
+.md em { font-style: italic; }
+
+/* Inside chat bubbles, tighten spacing further. */
+.brainstorm-msg-body .md { font-size: 13px; }
+.brainstorm-msg-body .md p { margin: 0 0 6px; }
+.brainstorm-msg-body .md ul,
+.brainstorm-msg-body .md ol { margin: 4px 0 6px; }
 @keyframes fade-in  { from { opacity: 0 } to { opacity: 1 } }
 @keyframes slide-up { from { transform: translateY(8px); opacity: 0 } to { transform: none; opacity: 1 } }
 .modal-header {

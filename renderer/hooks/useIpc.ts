@@ -4,7 +4,8 @@ import type {
   ActivityRecord,
   AgentsConfig, AgentRoleConfig, AgentRole, AddProjectInput,
   AgentDefinitionUI, AgentDefinitionInput, PipelineStageConfigUI, IssueAgentOverrideUI, PipelineSkillStatus, InstallPipelineSkillInput, InstallPipelineSkillResult, AgentOutputEvent, SkillStatus, InstallSkillInput,
-  StageChangedEvent, CreateIssueInput, CreateIssueResult
+  StageChangedEvent, CreateIssueInput, CreateIssueResult,
+  BrainstormSession, BrainstormMessage, BrainstormPlan, IssueDraft
 } from '../../electron/ipc/ipc-types'
 
 // Type declaration for the window.potts API exposed by preload
@@ -49,6 +50,12 @@ declare global {
       triggerManualStep: (projectId: string, issueNumber: number, options?: { skillPath?: string }) => Promise<void>
       createIssue: (projectId: string, input: CreateIssueInput) => Promise<CreateIssueResult>
       closeIssue: (projectId: string, nodeId: string) => Promise<{ ok: boolean; error?: string }>
+      getBrainstormSession: (projectId: string) => Promise<{ session: BrainstormSession; messages: BrainstormMessage[]; latestPlan: BrainstormPlan | null }>
+      appendBrainstormMessage: (projectId: string, message: string) => Promise<BrainstormMessage>
+      runBrainstormTurn: (projectId: string, sessionId: string) => Promise<{ reply: string }>
+      generatePlanFromBrainstorm: (projectId: string, sessionId: string) => Promise<{ version: number; planMarkdown: string; draftCount: number }>
+      listIssueDrafts: (projectId: string, sessionId: string, planVersion: number) => Promise<IssueDraft[]>
+      createIssuesFromDrafts: (projectId: string, drafts: Array<{ draftId: number; title: string; body: string; labels: string[] }>) => Promise<Array<{ draftId: number; ok: boolean; issueNumber?: number; htmlUrl?: string; error?: string }>>
       windowControl: (action: 'close' | 'minimize' | 'maximize') => void
       onTick: (cb: (event: import('../../electron/ipc/ipc-types').TickEvent) => void) => () => void
       onStageChanged: (cb: (event: StageChangedEvent) => void) => () => void

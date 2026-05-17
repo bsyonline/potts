@@ -58,11 +58,26 @@ export const IPC = {
   CREATE_ISSUE:      'potts:create-issue',
   CLOSE_ISSUE:       'potts:close-issue',
 
+  GET_BRAINSTORM_SESSION: 'potts:get-brainstorm-session',
+  APPEND_BRAINSTORM_MESSAGE: 'potts:append-brainstorm-message',
+  RUN_BRAINSTORM_TURN: 'potts:run-brainstorm-turn',
+  GENERATE_PLAN_FROM_BRAINSTORM: 'potts:generate-plan-from-brainstorm',
+  LIST_ISSUE_DRAFTS: 'potts:list-issue-drafts',
+  CREATE_ISSUES_FROM_DRAFTS: 'potts:create-issues-from-drafts',
+
   // Push events (ipcMain → renderer via webContents.send)
   TICK:              'potts:tick',
   STAGE_CHANGED:     'potts:stage-changed',
   AGENT_OUTPUT:      'potts:agent-output',
+  BRAINSTORM_CHUNK:  'potts:brainstorm-chunk',
 } as const
+
+export interface BrainstormChunkEvent {
+  projectId: string
+  sessionId: string
+  chunk: string
+  ts: number
+}
 
 // ─── Data shapes ────────────────────────────────────────────────
 
@@ -318,4 +333,45 @@ export interface TickEvent {
   summary?: string
   error?: string
   ts: number
+}
+
+
+export interface BrainstormSession {
+  projectId: string
+  sessionId: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  status: string
+}
+
+export interface BrainstormMessage {
+  id: number
+  sessionId: string
+  role: 'user' | 'agent' | 'system'
+  content: string
+  ts: string
+}
+
+export interface BrainstormPlan {
+  id: number
+  sessionId: string
+  version: number
+  planMarkdown: string
+  planJson: string | null
+  ts: string
+}
+
+export interface IssueDraft {
+  id: number
+  sessionId: string
+  planVersion: number
+  idx: number
+  title: string
+  body: string
+  labels: string[]
+  priority: 'high' | 'medium' | 'low'
+  ts: string
+  githubIssueNumber?: number | null
+  githubIssueUrl?: string | null
 }
