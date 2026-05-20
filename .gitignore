@@ -6,7 +6,11 @@ dist/
 out/
 
 # Local runtime state
+.env
+.env.*
+!.env.example
 .potts/
+.claude/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
